@@ -378,8 +378,8 @@ const L = {W: 800, H: 780, cx: 400, cy: 392, N: 28, P: 16, G: 6, Z: 320};
 const C = {bg: '#000', ink: '#ece9e1', mute: '#a4a8b1', blue: '#58c4dd', green: '#83c167', yel: '#f4d35e', r: '#fc6255', g: '#83c167', b: '#58c4dd'};
 const CH = [['R', C.r, '#ff0000'], ['G', C.g, '#00ff00'], ['B', C.b, '#0000ff']];
 const note = document.getElementById('note'), fileIn = document.getElementById('file'), resetBtn = document.getElementById('reset');
-// One page, two versions: / plays the voice-over, /silent (or ?voice=off) is the same page without it.
-const VOICED = !/^\/silent\/?$/.test(location.pathname) && new URLSearchParams(location.search).get('voice') !== 'off';
+// One page, two versions: /voice-on (or ?voice=on) plays the voice-over; every other path, / included, is silent.
+const VOICED = /^\/voice-on\/?$/.test(location.pathname) || new URLSearchParams(location.search).get('voice') === 'on';
 const NOTE = VOICED ? 'Press play to hear the narration, or drag the bar to move through the animation.'
                     : 'Press play, or drag the bar to move through the animation.';
 note.textContent = NOTE;
@@ -2035,15 +2035,15 @@ const ICON = {
    Play, Replay and the chapter buttons narrate when the voice is on; animations that start by
    themselves (on load, on scroll) stay silent. While a clip is talking, the animation holds at the
    end of its chapter until the clip finishes. Listen / Mute switches the voice for all figures. */
-const VOICE = {on: VOICED && (() => { try { return localStorage.getItem('voice') !== 'off'; } catch (e) { return true; } })()};
-const setVoice = on => { VOICE.on = on; try { localStorage.setItem('voice', on ? 'on' : 'off'); } catch (e) {} };
+const VOICE = {on: VOICED};                        // Mute lasts for this visit only
+const setVoice = on => { VOICE.on = on; };
 function player(root, T, steps, render) {
   const cv = root.querySelector('canvas'), c2 = cv.getContext('2d');
   const btn = root.querySelector('.play'), scrub = root.querySelector('.scrub'), clock = root.querySelector('.clock'), stepsEl = root.querySelector('.steps');
   scrub.max = T * 1000;
   stepsEl.innerHTML = steps.map(([n], i) => `<button class="chip" type="button" data-i="${i}">${n}</button>`).join('');
   const chips = [...stepsEl.children];
-  const vbtn = VOICED ? document.createElement('button') : null;   // no Listen/Mute button on /silent
+  const vbtn = VOICED ? document.createElement('button') : null;   // no Listen/Mute button on the silent version
   if (vbtn) { vbtn.type = 'button'; vbtn.className = 'btn voice'; btn.after(vbtn); }
   const P = {t: 0, playing: false, last: 0, T, voiced: false, vch: -1, talking: false};
   const at = t => { let on = 0; steps.forEach(([, s], i) => { if (t >= s) on = i; }); return on; };

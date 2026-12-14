@@ -2,7 +2,7 @@
 
 An illustrated walk through the vision transformer (ViT) inside **Qwen3.5-0.8B**: how a photo becomes patches, tokens and position embeddings, and what one ViT block (LayerNorm, attention with RoPE, MLP) does to them. It's written in plain English, with step-by-step animations you can scrub through and a small 3D model of one block.
 
-**Read it online:** [with narration](https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/) · [without narration](https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/silent)
+**Read it online:** [without narration](https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/) · [with narration](https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/voice-on)
 
 ## What's here
 
@@ -20,7 +20,7 @@ An illustrated walk through the vision transformer (ViT) inside **Qwen3.5-0.8B**
 
 ## Viewing the blog
 
-The site is served by Cloudflare Workers from `blog/` (see `wrangler.jsonc`); every push to `main` redeploys it. The same page runs at `/` with the voice-over and at `/silent` without it (locally, add `?voice=off`).
+The site is served by Cloudflare Workers from `blog/` (see `wrangler.jsonc`); every push to `main` redeploys it. The same page runs at `/` without the voice-over and at `/voice-on` with it (locally, add `?voice=on`).
 
 To view it locally, open `blog/index.html` in a browser; `blog/attention3d.html` must stay next to it. The pages load fonts, KaTeX and three.js from public CDNs, so they need an internet connection.
 

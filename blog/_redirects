@@ -1,0 +1,2 @@
+# keep /voice-on without a trailing slash, so audio/ and attention3d.html resolve from the site root
+/voice-on/  /voice-on  301

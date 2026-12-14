@@ -3,7 +3,7 @@
   // "name" must match the Worker's project name in the Cloudflare dashboard.
   "name": "qwen3-5-vit-explained",
   "compatibility_date": "2026-12-01",
-  // Unknown paths get index.html, so /silent serves the blog without the voice-over
-  // (the page checks its own path).
+  // Unknown paths get index.html: / is the blog without the voice-over, and /voice-on
+  // serves the same page, which turns the voice-over on when it sees that path.
   "assets": { "directory": "./blog", "not_found_handling": "single-page-application" }
 }
