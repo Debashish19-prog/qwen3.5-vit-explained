@@ -1,0 +1,13 @@
+# old full-size explorer (no longer linked from the blog)
+blog/attention3d_full.html
+
+# video build output
+videos/media/
+videos/*.mp4
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/

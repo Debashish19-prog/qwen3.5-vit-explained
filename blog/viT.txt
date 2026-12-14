@@ -1,0 +1,133 @@
+Hi , today we will be going through ViT of the Qwen 3.5 0.8B .
+ViT stands for Vision Transformer. It is the part of the model that looks at pictures. Qwen 3.5 0.8B is a small AI model (it has about 0.8 billion learned numbers inside it) that can read text and also look at images. But the language part of the model only understands lists of numbers called tokens. So the job of the ViT is easy to say: take a picture and turn it into a list of tokens that the language part can read, just like the words of a sentence.
+Lets take an image of size 448 x 448 . we cut it into patches of
+16 × 16 pixels. That gives 448 / 16 = 28 patches per side,
+so 28 × 28 = 784 patches in total.
+Why cut the image into patches? A 448 x 448 image has 448 × 448 = 200,704 pixels. If every pixel was its own token, the model would have to compare 200,704 tokens with each other, which is far too slow. A 16 x 16 patch is like one piece of a jigsaw puzzle. It is small enough to hold one little detail (a bit of sky, the edge of a roof, part of a tree), and there are only 784 of them.
+(The real model first resizes every image so that its height and width are multiples of 32. 448 = 14 × 32, so our image already fits.)
+The Image has each cell pixel value ,
+3 number . Its RGB intensity .
+A pixel is one tiny dot of colour. Every colour on a screen is made by mixing red, green and blue light. So each pixel stores 3 numbers: how much Red, how much Green and how much Blue. Each number goes from 0 (none) to 255 (full).
+  (255, 0, 0)     = pure red
+  (0, 0, 255)     = pure blue
+  (255, 255, 255) = white (all three at full)
+  (0, 0, 0)       = black (no light at all)
+So our image is really 448 × 448 × 3 = 602,112 numbers.
+[3b1b type animation of a image of switzerland natural scenery
+with a bar so the user can play it by dragging the bar . also a play
+button . mention the height and width of the image .also add that . it is 448 x 448.
+then the animation draws colored grid lines to divide it into 28x28
+patches each having a width of 16x16 . then these patches diverage apart for visual aesthetics . ] 
+An image is to type (3,H,W) . The 3 here is the channel RGB . This image actuall consists of 3 numerical values in each cell (the intensty values for each channel) .
+Think of it like 3 see-through sheets stacked on top of each other. One sheet holds only the red numbers, one only the green numbers, and one only the blue numbers. Put them together and we get the colour picture back. H is the height (448) and W is the width (448), so our image has the shape (3, 448, 448).
+[animation in which , we take the same image , of 448 x 448 pixels . we divide the image into cells ( each cell is one pixel) . make each cell look large . then we make the image a little transparent . and make an animation that fills in three values inside each cel . now we move up the image and shrink it . and below it we take the image image and make 3 similar ones . each one is 448x448 , but with only 1 value in the cell .again we move up those three and remove the original image . and below it do the same animation of patching for those three too .]
+The vision encoder of Qwen 3.5 0.8b , is build for video too where each patch is 2 frames deep . For still images , its copied so that it has  2 identical frames . So , each patch is basically 
+a 2 x (three 16x16 matrix of values) .
+Why 2 frames? A video is many pictures shown one after another. If a patch holds 2 frames, the model can notice what moved between them. A photo does not move, so we just give it the same picture twice. This way one model works for both photos and videos.
+Before anything else, the pixel values are made smaller. Every value is divided by 255 so it is between 0 and 1. Then we subtract 0.5 and divide by 0.5, so it is between -1 and 1. For example, a red value of 200:
+  start          200
+  / 255          200 / 255             = 0.784    between 0 and 1
+  - 0.5, / 0.5   (0.784 - 0.5) / 0.5   = 0.569    between -1 and 1
+Small numbers around 0 are easier for the model to work with.
+Each 16x16 patch can be considered as a 'token' . Its converted into one embedding . One patch is One patch is 3 colours × 2 frames × 16 × 16 pixel values = 1536 numbers. We Project each patch to a lower dimension vector space by a Linear Transformation (matrix multiplication by a learned weight matrix and then adding a bias).
+Each patch -> token embedding (768 dimension) .
+What does "linear transformation" mean? Each of the 768 new numbers is made the same way: take all 1536 numbers of the patch, multiply each one by its own weight, add everything up, and then add one extra number called the bias. So every new number is a different "recipe" that mixes the pixels of the patch. One recipe might care mostly about how red the patch is. Another might care about whether a dark line goes across it.
+A tiny example with 4 numbers instead of 1536:
+  patch   = [0.5, -0.2, 0.1, 0.9]
+  weights = [1, -1, 2, 0]      bias = 0.1
+  new number = 0.5×1 + (-0.2)×(-1) + 0.1×2 + 0.9×0 + 0.1
+             = 0.5 + 0.2 + 0.2 + 0 + 0.1 = 1.0
+Doing this 768 times, with 768 different recipes, gives the 768 numbers of the token. We use the same recipes for every patch, so two patches that look the same get the same token.
+Where do the weights come from? Nobody wrote them by hand. During training, the model was shown a huge number of images. After each guess, the weights were nudged a tiny bit to make the next guess better. That is what we mean by "learned". Every weight matrix in this blog is learned this way.
+One small detail: the real model does not list the patches row by row. It lists them in small 2 x 2 groups, so the 4 patches of one group sit next to each other in the list. We will see why at the very end, when we get to the merger.
+[here we will animate one patch and flattening of it into one flattened patch of 1536 numbers with the exact order. first take the same image grid grid lines in the above , write t-1 for first and t for second ( frames) . now zoom into one image and select the 16x16 block and fetch this block below the actual images (u can shrink this actual images) and it should be done for both t and t-1 . now in this 16x16 block , show that each cell has three vlaues of RGB . normalize the RGB values in two steps: 0–255 → ÷255 → [0, 1] → (x−0.5)/0.5 → [-1, 1] (the model uses [-1, 1]). now remove the actual 16x16 and split it into 3 RGB matrix holding values.now below it we flatten them out . take the R matrix of frame t-1 and move its rows down one by one, rows 0 to 15 (highlight each row as it moves). Then do all 16 rows of the R matrix of frame t. Repeat for G, then B. Order: channel, then frame, then row, then column: R(t-1) → R(t) → G(t-1) → G(t) → B(t-1) → B(t). create a fast animation at the end of making the whole 1536-number flattened patch in the end . (the flattened patch is the input to the linear layer, not the embedding; the embedding is the 768 numbers that come out.) 
+now clear the whole board and show the original image (grid lines on) , move it top the top . now we will iteratetively select all the patches . from cell 0 to cell 28x28-1 . when we select one cell , we will create its flattened patch vector of 1536 numbers (create a column vector .use dots to truncate) and keep the vector below the image . no need to keep all the 28x28 column vector. use dots . use real values in the vectors . 
+now we make remove the above image and move other things up . and we take the first column vector and make it row1 and then we take the second column vecotr andmake it row2 .. and so on. we make a 2d matrix of real values of size 784x1536 . after that we keep the matrix of real values and move it to theright and remove other things . and then bring back the origianl image on on the left and create and arrow towards the matrix . 
+So we convert the whole image into a matrix of real numbers . So we scale down the dimension to match the hiddensize of the the transformer . now we move up the above scene of image -> matrix . and we take the matrix multiply it with a real weight matrix (of size 1536 x 768) . animate the matrix multipication , get the results and add the bias , also animation the addtion of real numbers and finally on the left image , arrow ,and on the rigght , the reduced , dimensional matrix of size 784x768. Finally u can make one animation such that , it has the original image widh grid lines on and u rotate the image such that i m looking at the face of a cube . and for each patch , for the rotated image , extends each patch from behind and fill the numbers of 768 dimensios. 
+]
+We converted our image into a 784 tokens (patches) , each of size 768(embedding size). In this process , we did not feed any information about the position of each token(patch) . We should ideally give some information on where the patch sits in the image  . 
+For this , we already have a learned matrix of dimension (48 x 48 x 768) assuming 48 x 48 patches . We stretch this table to 28 x 28 using bilienar interpolation and finally we a learned postition embedding matrix . 
+we add the position embedding matrix to fed into the position information for all the patches . Another method named RoPE (Rotary position embedding ) is applied at the attention layers . will cover RoPE in the later sections .
+What is this table? Think of it as an address sticker for every patch. During training, the model learned one sticker (768 numbers) for every spot in a 48 x 48 grid. Our image has only 28 x 28 patches, so we squeeze the 48 x 48 table down to 28 x 28, the same way we would shrink a photo on our phone.
+Bilinear interpolation is just a smart way of shrinking. The first patch row (0) uses table row 0, and the last patch row (27) uses the last table row (47). Every row in between lands at row × 47 / 27 in the table. For example, patch row 1 lands at 1 × 47 / 27 = 1.74, which is between table rows 1 and 2. It is closer to row 2, so it takes 74% of row 2 and 26% of row 1. Columns work the same way, so each patch gets a mix of the 4 nearest stickers in the table.
+Then we add each patch's sticker to its token: (784 x 768) + (784 x 768) = (784 x 768). The shape does not change, but now every token also carries a hint like "I am at row 5, column 9".
+Why do we need two ways? The sticker tells a patch where it is in the picture. RoPE (coming later) tells two patches how far apart they are from each other. Both are useful.
+[take at starting scene as the original image ,then an arrow ,thent the matrix of patches x dimension . then , take the learned exptraplated matrix and add it to the matrix to encode the position information . showthe animation of additions . after doing it , render the frist scnee of image -> matrix (with the new matrix after adding position embedding)] . 
+
+Now comes the Attention Mechanism .
+Before the details, here is the big picture. The ViT has 12 blocks stacked one after another. Every block does the same 2 things:
+  1. Attention: the patches "talk" to each other and share information.
+  2. MLP: each patch thinks on its own about what it heard.
+Before each of these two parts, we first normalize the tokens. That is what we do next.
+We have got 784 tokens . each of dimension 768 . We need to normalize each token vector . lets say for a particular token(say some patch) , the embedding = [2 4 6 8] . mean = 5 . 
+sigma^2 = [...]/4 = 5 , sigma = 2.236 . 
+x_cap = [...] . we scale each vector by gamma and shift them by beta .
+{x  = [2, 4, 6, 8]
+μ  = 5
+x − μ = [-3, -1, 1, 3]
+σ² = (9 + 1 + 1 + 9) / 4 = 5     →  σ = 2.236
+x̂  = [-1.34, -0.45, 0.45, 1.34]   ← mean 0, std 1
+
+with γ = [2, 1, 1, 1], β = [0, 0, 0, 0.5]:
+y  = [-2.68, -0.45, 0.45, 1.84]}
+Why normalize? As numbers pass through many layers, some tokens can end up with very big numbers and some with very small ones. Big numbers "shout" louder than small ones, and the model gets confused. Normalizing brings every token to the same scale (average 0, spread 1), a bit like turning marks from different tests into the same grading scale. We do it for each token on its own.
+γ (gamma) and β (beta) are 768 learned numbers each. They let the model stretch and shift the numbers again, in case some of them should be bigger than others. (In real code a tiny number, 0.000001, is added to σ² before taking the square root, so we never divide by zero.)
+This is called Layer Normalization (LayerNorm).
+[in the animation , write the matrix 784 x 768 , like a continuous plane with real values (take differnt colors for diff magnitude ) . the rows are marked as T0 , T1 ,...Tn (tokens),then we pick a fixed token say T_i , then , copy and move it below , sum all the elements up and divide to calculate mean (showanimations) and store in the side as mu = mean . and do similar process to caludate the sigma . after that , below the original vector for token t_i , we copy the same vector and then reduce from each elemetn mu and divide each eleemtn by sigma and also place a arraw between the vectors . after this , we have two leanred vectors gamma and beta. we take the modified vectors multiply dot wise with gamma and add element wise using beta . and then replace this new vector with the original one . then we iterate for each token , move each token below , put and arraw and generate the new vectorand then replace it . ] 
+
+Now that we have applied layer normalization , we move onto the sharing context between the tokens using Q , K and V . For simplicity let us assume that we have 1 head ( will extraplote to multi head attention later) . We have three matrices , namely Q(query), K(key ) and V(value) . each matrix is leanred from pre-training .  When we multiply our token embedding with the Q , K or V matrix ,we get a projection of that vector into another lower dimensional vector space . For the ViT , we take 1 embedding , and multiplity it with the  Q , K and V matrix to get another embedding of size 64 .
+Here is an easy way to think about Q, K and V. Imagine every patch is a student in a classroom.
+  - Query (q): the question the student asks. "I am white. Is there blue sky next to me, or grey rock?"
+  - Key (k): the name tag each student wears, saying what they have. "I am blue sky."
+  - Value (v): the actual information a student shares when someone listens to them.
+When a question (q) matches a name tag (k) well, the student listens closely to that student's value (v).
+In the real model there are 12 heads, not 1. Each head has its own Q, K and V matrices and makes vectors of size 64. 12 heads × 64 = 768, which is exactly the token size. (In the code, one big matrix of size 768 x 2304 makes all the q, k and v vectors for all 12 heads in one go: 2304 = 3 × 768.) Each head can look for a different thing. One head might look at nearby patches. Another might look for patches of the same colour.
+[ similar animation do it . for the initial scene , just assume we have 1 head . Show 3 2d matrix ,like plane continuous plane (with row and column size near the column and row) namely Q ,K and V . also show the 784x768 matrix of tokens . then pick a token t_i ,and for that token show the transformation of that vector from 768 dimention to 64 dimension using matrix multiplication by Q, K and V .for that token t_i , we get 3 reduced embedding (64) namely q_proj_i , k_proj_i and v_proj_i .we repeat , it for other tokens and form the complete reduced dimension complete matrices . show these animations . ]
+
+After we get the projected vectors for each token of dimension 64 . We now apply RoPE (Rotary position embedding) . RoPE , is applid to give the context of relative positional of the tokens . Since the tokens have fixed position in the matrix , we can say that token i is at index i. for each token , from the q_proj and k_proj , we take and divide it into pairs of 2 . then we take each pair , turn them into 2d point and rotate them in the 2d plane by angle = omega * i . i is same for all entries in the token , so each pair rotate with different omegas . the omega is set using a formula: ω_k = 1 / 10000^(k/16) , for k = 0, 1, 2, ..., 15 . So ω_0 = 1, ω_1 = 0.562, ω_2 = 0.316, ... and the last one, ω_15, is only 0.00018. The first pairs spin fast and the last pairs spin very slowly. and we do it for both q_proj and k_proj.
+For the ViT there is one twist: a patch does not have just one position. It has two, its row and its column in the 28 x 28 grid. So the 64 numbers make 32 pairs, and we split the pairs into two teams:
+  - 16 pairs are rotated by the row:     θ = row × ω_k
+  - 16 pairs are rotated by the column:  θ = column × ω_k
+(k goes from 0 to 15 in each team, so each ω is used twice.)
+For example, take the patch at row 3, column 5. Its first row pair turns by θ = 3 × 1 = 3, and its first column pair turns by θ = 5 × 1 = 5. (These angles are in radians. 3 radians is about 172 degrees.)
+To rotate a point (x, y) by an angle θ:
+  new x = x · cos θ − y · sin θ
+  new y = x · sin θ + y · cos θ
+For example, the point (1, 0) turned by 90 degrees becomes (0, 1).
+Why does turning help? Think of two clock hands, one for q and one for k. If q is turned by 30 degrees and k by 50 degrees, the angle between them changes by 20 degrees. If instead they are turned by 130 and 150 degrees, it still changes by 20 degrees. The dot product (which we use next) only cares about the angle between them. So after RoPE, the score between two patches depends on how many rows and columns apart they are, not on where they are in the picture.
+We rotate only q and k. v is not rotated.
+(A small detail for anyone reading the code: the real model does not pair numbers that sit next to each other. It pairs number 0 with number 32, number 1 with number 33, and so on. It is just a different way of making the pairs. The idea is exactly the same.)
+[as the starting scene , take the q_proj and k_proj matrix in the top . just pick 1 token embedding from q of size 64  . move it donw them and shrink the matrices a little and list all the 64 number insdie square brackets . keep the brackets and pairs them up .make the pairs inside normal brackets . then for each pair , below the array , caclulate for each pair the omega using the formula . animate this calulate slowing for 2 pairs and then fast other other 30 pairs  . after doing calculation of omega , bring the position of the token and multiply it wih the omega cnall this theta (do slowly for 2 pairs and fast it ) and then place an arrow below each pair of numbers and beside the arrow place the theta . below the arraow , for the first two pairs , show a slow animation of the point on a 2d plane and a vector joing it . then rotate it by theta . and getting the new co-odrinate points . then below the 2d graph place the newly got 2d points and fast forward it for other 30 pairs . after getting all of rotated points (showthe rotation animation) , remove the 2d plane and the thetes. only keep the origianl pairs the arrow and the new pairs . then remove the normal bracked u were using to paris up and flateen from 32 pairs to 64 numbers for both the arrys . so we get (oldarray -> new array) .fast forward it for other tokens too and make a modified q and k ]
+
+After embedding the information of relative position into q_proj and k_proj, we calculte how much each token i , attend to all other tokens . To put it simply , 'The phone is dead.It was charging super slow' . Here , 'It' refers to the phone . The query embedding vector and key embedding vecotr of 'It' and 'Phone' respectively must be close and its dot product mustbe larger . So we caluclate the ,
+dot product between all the token query embedding (dim=64) and key embedding(dim=64) and store them in the attention matrix . 
+In the ViT we do not mask the attention matrix : an image has no 'before' and 'after' , so every patch can attend to every other patch (all cells (i,j) are kept) . the attention matrix has a size of T x T (T = no. of tokens )[ square of context window ] . we caluclatethe dot product in the matrix . then for each row , we apply dsoftmax to convert it into probabilty an sum up to one .then for each token i , in the attnention matrix , we iterate over all the tokens (every j), and multiply the score and the values vector of the tokens. then we sum up the value vectors (after multplying by the scores) , and add it back to the initial token embedding .
+Let's slow this down.
+Dot product: multiply the numbers in the same spots and add them up. q = [1, 2], k = [3, 1] → 1×3 + 2×1 = 5. A bigger dot product means the question and the name tag match better.
+Before softmax, we divide every score by 8 (that is √64, the square root of the vector size). Without this, the scores get too big and softmax ends up giving almost all the attention to just one patch.
+Softmax turns a row of scores into shares that add up to 1. We raise e (about 2.718) to the power of each score, and then divide each one by the total:
+  scores  = [2, 1, 0]
+  e^2 = 7.39 , e^1 = 2.72 , e^0 = 1     → total = 11.11
+  softmax = [7.39/11.11, 2.72/11.11, 1/11.11] = [0.67, 0.24, 0.09]
+So this token gives 67% of its attention to the first token, 24% to the second and 9% to the third.
+Weighted sum: the new information for this token = 0.67 × v_1 + 0.24 × v_2 + 0.09 × v_3. It is a mix of everyone's values, with the most coming from the tokens it pays the most attention to.
+An image example: a white patch on its own could be snow or a cloud. Through attention, it can look at the other patches. If the patches below it are grey rock, it is probably snow on a mountain. If the patches all around it are blue, it is probably a cloud.
+Putting the heads back together: each of the 12 heads gives a vector of 64 numbers for every token. We glue the 12 of them side by side to get 768 numbers again, and multiply by one more learned matrix (768 x 768), so the answers of the different heads get mixed together.
+Adding it back: we do not throw away what a token already knew. We add the new information on top of the old token: new token = old token + attention output. This is called a residual connection.
+[for simplicity we will do this animation with not 784 tokens but 7 tokens each with 4 dims .create with an animation which is first black , then a list of number starting appearing with open and closng square brackets , then 2nd such arrray appears below it and so on . these are embedding vectors of the 7 tokens . these are row vectors (q_proj) stacked on top of each other and starts appearing from now where . now similar size vectors(k_proj vectors) starts appearing , they are from stacked from left to right somehwat above and right of the rows . these are column vectors (7total of size 4).then grid lines appears and the dot product fills up the attention matrix . no masking . then we apply softmax along the whole row (show this softmax operation too) . after that , we bring the 7x4 values matrix. and pick a random row , iterate through all j {0 to 6} , and take the attentionmatrix score multipy itwith the value embeding of j and repeat it . and finally add all the values column vectors . and add it to the existing vector. ]
+
+MLP 
+After Attention is Done , we normalize just like we did before . Then pass it through a neural network . The input nodes are the dimension of 768 . then next hidden layer has 3072 neruons . The activation function is GELU . From the hidden layer , its passed into the output layer having 768 beurons to get the residue . The MLP works on each tokens seperately .
+The MLP is a small neural network with two layers. The first layer makes each token wider: 768 → 3072 numbers (4 times bigger). This gives the model more room to think. The second layer squeezes it back: 3072 → 768.
+GELU is the activation function in between. It lets positive numbers pass through almost unchanged and turns negative numbers into almost 0:
+  GELU(2)  ≈ 1.95
+  GELU(0)  = 0
+  GELU(-2) ≈ -0.05
+Why do we need it? Without an activation function, two layers in a row would just be one big multiplication, and the model could not learn complicated things.
+If attention is a class discussion, the MLP is each student going home and thinking alone about what they heard. No information moves between patches here.
+Just like attention, the output of the MLP is added back to the token: new token = old token + MLP output.
+[create animation of it . ]
+That is one full block! Here it is in one line:
+  token → LayerNorm → Attention → add back → LayerNorm → MLP → add back
+The ViT stacks 12 of these blocks, one after another, and each block has its own learned weights. At the end we still have 784 tokens of 768 numbers each, the same shape as when we started. But now each token knows about more than its own little 16 x 16 patch. It also knows about the rest of the picture.
+Next, we will see the merger. It joins each group of 4 patches into one token, so the language model gets 196 tokens instead of 784.

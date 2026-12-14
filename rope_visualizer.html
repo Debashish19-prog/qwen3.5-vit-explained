@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RoPE inside a ViT layer — 784 patches · 12 heads · 64 dims</title>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<style>
+:root{
+  --bg:#0e1014; --panel:#161920; --ink:#e7e9ee; --muted:#9aa3b2; --line:#272c36;
+  --accent:#ffd166; --row:#4cc9f0; --col:#f8961e; --q:#ff6b9a; --k:#7bdc8f;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:15px;margin:0;font-weight:600}
+header .sub{color:var(--muted);font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
+#shape{margin-left:auto;font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--accent);background:#1d212a;padding:4px 10px;border-radius:6px}
+nav{display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
+nav button{background:#1b1f27;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}
+nav button.on{background:var(--accent);color:#1a1a1a;border-color:var(--accent);font-weight:600}
+nav button:hover{border-color:var(--accent)}
+nav .spacer{flex:1}
+main{flex:1;display:flex;min-height:0}
+#stage{position:relative;flex:1;min-width:0;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#labels{position:absolute;inset:0;pointer-events:none}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:40px;pointer-events:none}
+aside{width:410px;flex-shrink:0;border-left:1px solid var(--line);background:var(--panel);padding:16px 18px 28px;overflow:auto}
+aside h2{font-size:17px;margin:0 0 8px;line-height:1.3}
+aside p{margin:8px 0;color:#cfd4dd}
+aside ul{margin:6px 0;padding-left:20px;color:#cfd4dd}
+aside code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#222733;padding:1px 5px;border-radius:4px;color:#ffe3a3}
+pre{background:#10131a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto;color:#dfe3ea;margin:10px 0;white-space:pre}
+.ctl{margin:10px 0}
+.ctl label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted)}
+.ctl input[type=range]{width:100%;accent-color:var(--accent)}
+.readout{background:#10131a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;margin:10px 0}
+.btn{background:#232835;color:var(--ink);border:1px solid #333a48;border-radius:8px;padding:6px 12px;cursor:pointer;font:inherit;font-size:13px;margin:4px 6px 4px 0}
+.btn:hover{border-color:var(--accent)}
+.note{font-size:12.5px;color:var(--muted);border-left:3px solid var(--line);padding-left:10px}
+.key{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.radio{display:flex;gap:14px;font-size:13px;color:#cfd4dd;margin:6px 0}
+.lbl{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;background:rgba(20,23,30,.85);border:1px solid #39404e;padding:2px 7px;border-radius:5px;white-space:nowrap;text-align:center}
+.lbl.big{font-size:13px;color:var(--accent);border-color:#6b5a2a}
+.dim{color:var(--muted)}
+.hi{color:var(--accent)} .rowc{color:var(--row)} .colc{color:var(--col)} .qc{color:var(--q)} .kc{color:var(--k)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Inside one attention layer: transpose → split → RoPE</h1>
+  <span class="sub">448×448 image → 784 patches · 12 heads × 64 dims</span>
+  <div id="shape"></div>
+</header>
+<nav id="nav"></nav>
+<main>
+  <div id="stage">
+    <canvas id="c3"></canvas>
+    <canvas id="c2"></canvas>
+    <div id="labels"></div>
+    <div id="msg" hidden></div>
+  </div>
+  <aside id="panel"></aside>
+</main>
+
+<script type="module">
+// ───────────────────────── basics ─────────────────────────
+const N = 784, NH = 12, HD = 64, G = 28;
+const OMEGA = Array.from({ length: 16 }, (_, k) => Math.pow(10000, -k / 16)); // ω_k = 10000^(-k/16)
+const ROW = '#4cc9f0', COL = '#f8961e', QC = '#ff6b9a', KC = '#7bdc8f', ACC = '#ffd166', MUTED = '#9aa3b2';
+
+const S = { scene: 0, p: 14 * G + 9, h: 3, d: 10 };      // shared selection
+const S2 = { t0: 0, hover: -1, v: null, row: 0, col: 0, rowShown: 0, colShown: 0, walking: false,
+             selPair: 0, A: [14, 9], B: [10, 16], clickMode: 'A', keySame: true, pairView: 2,
+             heat: null, log: [], layout: null, lastInfo: 0 };
+
+const rcOf = p => [Math.floor(p / G), p % G];
+function hash3(a, b, c) { const x = Math.sin(a * 127.1 + b * 311.7 + c * 74.7 + 0.123) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+const qval = (p, h, d) => hash3(p, h, d);                                  // stand-in for a trained Q value
+const qvec = (p, h) => Array.from({ length: HD }, (_, d) => qval(p, h, d));
+const kvec = (p, h) => Array.from({ length: HD }, (_, d) => hash3(p + 5000, h + 17, d));
+const pairAngle = (i, row, col) => (i < 16 ? row * OMEGA[i] : col * OMEGA[i - 16]);
+function rope(v, row, col) {           // exactly Qwen-VL vision RoPE: rotate_half pairs (i, i+32)
+  const o = new Array(HD);
+  for (let i = 0; i < 32; i++) {
+    const a = pairAngle(i, row, col), c = Math.cos(a), s = Math.sin(a);
+    o[i] = v[i] * c - v[i + 32] * s;
+    o[i + 32] = v[i + 32] * c + v[i] * s;
+  }
+  return o;
+}
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const ease = t => (t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const lerp = (a, b, t) => a + (b - a) * t;
+const f3 = x => (x >= 0 ? ' ' : '') + x.toFixed(3);
+function valRGB(v) {
+  const t = clamp(Math.abs(v)), base = [42, 47, 58], tgt = v < 0 ? [91, 141, 239] : [255, 138, 91];
+  return base.map((b, i) => Math.round(lerp(b, tgt[i], .2 + .8 * t)));
+}
+const valColor = v => { const c = valRGB(v); return `rgb(${c[0]},${c[1]},${c[2]})`; };
+const dimIsRow = d => d < 16 || (d >= 32 && d < 48);
+const degOf = th => { const d = ((th * 180 / Math.PI) % 360 + 360) % 360; return d < 10 ? d.toFixed(1) : String(Math.round(d)); };
+
+// ───────────────────────── scenes ─────────────────────────
+const TITLES = ['1 · Q = 784×768', '2 · view → cube', '3 · transpose', '4 · split 32+32', '5 · rotate (RoPE)', '6 · why it works'];
+const SHAPES = ['Q : (784, 768)', 'Q.view(784, 12, 64)', 'Q.transpose(0, 1) → (12, 784, 64)', 'Qt[h][p] : (64,) → 32 pairs',
+                'rope(Qt[h][p], row, col) : (64,)', 'score = rope(q,A) · rope(k,B) / √64'];
+const MODE = ['3d', '3d', '3d', '2d', '2d', '2d'];
+
+const stage = document.getElementById('stage'), c3 = document.getElementById('c3'), c2 = document.getElementById('c2');
+const labelsDiv = document.getElementById('labels'), msg = document.getElementById('msg'), panel = document.getElementById('panel');
+const ctx = c2.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+const fmtSel = (id, v) => (id === 'sp' ? `${v}  (row ${rcOf(v)[0]}, col ${rcOf(v)[1]})` : String(v));
+const slider = (id, label, min, max, val) =>
+  `<div class="ctl"><label><span>${label}</span><span id="${id}v">${fmtSel(id, val)}</span></label><input type="range" id="${id}" min="${min}" max="${max}" value="${val}"></div>`;
+function bind(id, fn) {
+  const el = document.getElementById(id); if (!el) return;
+  el.addEventListener('input', () => { const v = +el.value; document.getElementById(id + 'v').textContent = fmtSel(id, v); fn(v); });
+}
+const selSliders = (withD = true) => slider('sp', 'patch p (0–783)', 0, 783, S.p) + slider('sh', 'head h (0–11)', 0, 11, S.h) + (withD ? slider('sd', 'dim d (0–63)', 0, 63, S.d) : '');
+function bindSel() { bind('sp', v => { S.p = v; onSel(); }); bind('sh', v => { S.h = v; onSel(); }); bind('sd', v => { S.d = v; onSel(); }); }
+
+function readoutHTML() {
+  const [r, c] = rcOf(S.p), v = qval(S.p, S.h, S.d).toFixed(3);
+  if (S.scene === 1) return `patch ${S.p} → image row ${r}, col ${c}<br>Q[${S.p}]  → shape (12, 64)<br>Q[${S.p}][${S.h}][${S.d}] = <span class="hi">${v}</span>`;
+  return `Q [${S.p}][${S.h}][${S.d}] = <span class="hi">${v}</span><br>Qt[${S.h}][${S.p}][${S.d}] = <span class="hi">${v}</span>  ← same number<br>Qt[${S.h}]      → shape (784, 64)<br>Qt[${S.h}][${S.p}]  → shape (64,)`;
+}
+function onSel() {
+  const ro = document.getElementById('readout'); if (ro) ro.innerHTML = readoutHTML();
+  if (R && MODE[S.scene] === '3d') set3D(S.scene, R.phase, false);
+  if (S.scene === 5) heatCompute();
+}
+
+const PANELS = [
+  () => `<h2>1 · Q is a 784 × 768 table</h2>
+  <p>After LayerNorm the layer computes <code>Q = x · W_q</code>: <b>one row per patch</b> (784 rows), <b>768 numbers per row</b>.</p>
+  <p>Those 768 columns are really <b>12 groups of 64</b>, one group per attention head. Each coloured strip on the left is one head's 64 columns for all 784 patches (top = patch 0, bottom = patch 783).</p>
+<pre>Q = LN(x) @ W_q        # (784, 768)
+# columns   0– 63  → head 0
+# columns  64–127  → head 1
+#   ...
+# columns 704–767  → head 11</pre>
+  <p>K and V are built the same way. Everything that follows also happens to K.</p>
+  <p class="note">Drag to orbit, scroll to zoom. Press → or click step 2 to fold the strips into your cube.</p>`,
+
+  () => `<h2>2 · view(784, 12, 64): the cube</h2>
+  <p>Stack the 12 strips front-to-back and you get the cube:</p>
+  <ul><li>height = <b>784 patches</b> (p)</li><li>depth = <b>12 heads</b> (h)</li><li>width = <b>64 dims</b> (d)</li></ul>
+  <p>No number moves. <code>.view</code> only changes how the same 784×768 numbers are <i>indexed</i>.</p>
+  <p>In this layout the <b>first</b> index is the patch, so <code>Q[p]</code> is a <b>horizontal sheet</b>: one patch, all 12 heads × 64 dims. It is pulled out on the right; the white cell is <code>Q[p][h][d]</code>.</p>
+  ${selSliders()}
+  <div class="readout" id="readout">${readoutHTML()}</div>
+  <p class="note">Faint lines on each slab mark image rows: every 28 patches = one row of the 28×28 patch grid.</p>`,
+
+  () => `<h2>3 · transpose(0, 1) → (12, 784, 64)</h2>
+  <p><b>Transpose swaps two indices.</b> It computes nothing and doesn't change the cube. It changes <i>which way you slice it</i>.</p>
+<pre>before:  Q [p][h][d]   patch first → horizontal sheet (12 × 64)
+after :  Qt[h][p][d]   head first  → vertical slab    (784 × 64)</pre>
+  <div class="readout" id="readout">${readoutHTML()}</div>
+  <p><b>Why do it?</b> Head h compares <i>every</i> patch with every other patch, using only its own 64 dims. With head first, <code>Qt[h]</code> is a ready-made 784×64 matrix, and all 12 heads run side by side as one batched matrix multiply.</p>
+  <p>The glowing row is <code>Qt[h][p]</code>: <b>patch p's query for head h, 64 numbers</b>. That small array is what RoPE works on. It is lifted above the slab.</p>
+  ${selSliders()}
+  <button class="btn" id="replay">▶ Replay transpose</button>
+  <p class="note">RoPE acts on each 64-vector on its own, so it gives the same result before or after the transpose (Qwen's code applies it before). Real Qwen also orders the 784 patches in 2×2 blocks for the later merger; RoPE uses each patch's (row, col), so that changes nothing here.</p>`,
+
+  () => `<h2>4 · 64 numbers → 32 pairs</h2>
+  <p>Take one row <code>v = Qt[h][p]</code> (64 numbers) and cut it in half:</p>
+<pre>x1 = v[0:32]       # first half
+x2 = v[32:64]      # second half
+pair i = (x1[i], x2[i]) = (v[i], v[i+32])</pre>
+  <p>Each pair is treated as an <b>arrow in 2-D</b>: x1[i] is its x, x2[i] is its y. So <b>64 numbers = 32 little arrows</b> (the dials).</p>
+  <p>The 32 arrows are then split 16 + 16:</p>
+  <p><span class="key" style="background:var(--row)"></span><b class="rowc">pairs 0–15</b> get turned by the patch's <b>row</b> (height)<br>
+     <span class="key" style="background:var(--col)"></span><b class="colc">pairs 16–31</b> get turned by the patch's <b>column</b> (width)</p>
+  <p>So "32 + 32" is right in count: 32 numbers carry row and 32 carry column. They're interleaved, though:<br>dims 0–15 &amp; 32–47 → row, dims 16–31 &amp; 48–63 → column.</p>
+  ${selSliders(false)}
+  <button class="btn" id="replay">▶ Replay split</button>
+  <p class="note">Hover a bar or a dial to see its partner.</p>`,
+
+  () => `<h2>5 · Rotate every arrow by the patch's position</h2>
+  <p>This step is <b>RoPE</b> (rotary position embedding). Arrow <i>i</i> is rotated by an angle θ<sub>i</sub>:</p>
+<pre>θ_i = row × ω_i         pairs 0–15
+θ_i = col × ω_(i−16)    pairs 16–31
+ω_k = 10000^(−k/16)  → 1, 0.56, 0.32, … , 0.00018
+
+x1' = x1·cos θ − x2·sin θ
+x2' = x2·cos θ + x1·sin θ</pre>
+  <p>Grey dashed = before, coloured = after. Rotation <b>never changes the length</b>, so the content survives. The <b>direction</b> now also says <i>where</i> the patch sits.</p>
+  ${slider('srow', 'row (0–27)', 0, 27, S2.row)}${slider('scol', 'col (0–27)', 0, 27, S2.col)}
+  <button class="btn" id="walkc">▶ walk right (col 0→27)</button><button class="btn" id="walkr">▶ walk down (row 0→27)</button><button class="btn" id="zero">⟲ go to (0, 0)</button>
+  <p><b>Fast and slow hands.</b> ω₀ = 1 rad per step (≈ 57°), so it spins quickly and tells neighbouring patches apart. ω₁₅ ≈ 0.0002 rad per step, so it barely moves. Like a clock's second, minute and hour hands, together they encode position at several scales.</p>
+  <pre id="pairInfo"></pre>
+  <p>K gets the exact same rotation using the <i>key</i> patch's position. <b>V is not rotated.</b></p>
+  <p class="note">The 64 numbers are held fixed here; only the position changes, so you see position's effect alone. Click a dial to inspect it, or click the grid to move the patch.</p>`,
+
+  () => `<h2>6 · Why rotate? The score only sees the <i>difference</i> in position</h2>
+  <p>The attention score between query patch <b class="qc">A</b> and key patch <b class="kc">B</b>:</p>
+<pre>score(A,B) = rope(q, A) · rope(k, B) / √64</pre>
+  <p>For one pair: turn q by θ<sub>A</sub>, turn k by θ<sub>B</sub>, take the dot product. That equals turning only by <b>θ<sub>A</sub> − θ<sub>B</sub> = (pos<sub>A</sub> − pos<sub>B</sub>) · ω</b>. So the score depends on <b>row<sub>A</sub>−row<sub>B</sub></b> and <b>col<sub>A</sub>−col<sub>B</sub></b>, not on where A and B are.</p>
+  <p>The heatmap is the score from A to every patch. Move A and the same pattern travels with it.</p>
+  <div class="radio">click grid sets:
+    <label><input type="radio" name="cm" value="A" ${S2.clickMode === 'A' ? 'checked' : ''}> <span class="qc">query A</span></label>
+    <label><input type="radio" name="cm" value="B" ${S2.clickMode === 'B' ? 'checked' : ''}> <span class="kc">key B</span></label></div>
+  <div class="radio">key content:
+    <label><input type="radio" name="kc" value="same" ${S2.keySame ? 'checked' : ''}> same as q</label>
+    <label><input type="radio" name="kc" value="diff" ${!S2.keySame ? 'checked' : ''}> different</label></div>
+  ${slider('spair', 'pair shown on the dial (0–31)', 0, 31, S2.pairView)}
+  <button class="btn" id="shift">⇄ shift A and B together</button>
+  <pre id="log">Press "shift A and B together": both patches move by the same amount, and the score doesn't change.</pre>
+  <p class="note">q and k content is the same for every patch here, to isolate position. In the real model content and position both matter. Next in the layer: softmax over each row of scores, then a weighted sum of V.</p>`,
+];
+
+function bindPanel(i) {
+  if (i === 1 || i === 2 || i === 3) bindSel();
+  const rp = document.getElementById('replay');
+  if (rp) rp.onclick = () => { if (i === 2) enter3D(2); else S2.t0 = performance.now(); };
+  if (i === 4) {
+    bind('srow', v => { S2.walking = false; S2.row = v; });
+    bind('scol', v => { S2.walking = false; S2.col = v; });
+    document.getElementById('walkc').onclick = () => { S2.colShown = 0; S2.col = 27; S2.walking = true; syncRC(); };
+    document.getElementById('walkr').onclick = () => { S2.rowShown = 0; S2.row = 27; S2.walking = true; syncRC(); };
+    document.getElementById('zero').onclick = () => { S2.walking = false; S2.row = 0; S2.col = 0; syncRC(); };
+  }
+  if (i === 5) {
+    document.querySelectorAll('input[name=cm]').forEach(el => el.onchange = () => { S2.clickMode = el.value; });
+    document.querySelectorAll('input[name=kc]').forEach(el => el.onchange = () => { S2.keySame = el.value === 'same'; heatCompute(); });
+    bind('spair', v => { S2.pairView = v; });
+    document.getElementById('shift').onclick = shiftTest;
+  }
+}
+function syncRC() {
+  for (const [id, v] of [['srow', S2.row], ['scol', S2.col]]) {
+    const el = document.getElementById(id); if (el) { el.value = v; document.getElementById(id + 'v').textContent = v; }
+  }
+}
+
+function buildNav() {
+  const nav = document.getElementById('nav');
+  nav.innerHTML = TITLES.map((t, i) => `<button data-i="${i}">${t}</button>`).join('') +
+    `<span class="spacer"></span><button id="prev">← prev</button><button id="next">next →</button>`;
+  nav.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => setScene(+b.dataset.i));
+  document.getElementById('prev').onclick = () => setScene(Math.max(0, S.scene - 1));
+  document.getElementById('next').onclick = () => setScene(Math.min(5, S.scene + 1));
+}
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') setScene(Math.min(5, S.scene + 1));
+  if (e.key === 'ArrowLeft') setScene(Math.max(0, S.scene - 1));
+});
+
+function setScene(i) {
+  S.scene = i;
+  document.querySelectorAll('#nav button[data-i]').forEach(b => b.classList.toggle('on', +b.dataset.i === i));
+  document.getElementById('shape').textContent = SHAPES[i];
+  const is3 = MODE[i] === '3d';
+  c3.style.display = labelsDiv.style.display = is3 ? 'block' : 'none';
+  c2.style.display = is3 ? 'none' : 'block';
+  msg.hidden = true;
+  S2.hover = -1;
+  if (i === 4) { S2.v = qvec(S.p, S.h); [S2.row, S2.col] = rcOf(S.p); S2.rowShown = 0; S2.colShown = 0; S2.walking = false; S2.selPair = 0; }
+  if (i === 5) { S2.A = rcOf(S.p); S2.B = [clamp(S2.A[0] - 4, 0, 27), clamp(S2.A[1] + 6, 0, 27)]; S2.log = []; heatCompute(); }
+  panel.innerHTML = PANELS[i]();
+  panel.scrollTop = 0;
+  bindPanel(i);
+  S2.t0 = performance.now();
+  if (is3) {
+    if (R) enter3D(i);
+    else { msg.hidden = false; msg.textContent = threeFailed ? '3D view needs internet access to load three.js from cdn.jsdelivr.net. Steps 4–6 work offline.' : 'Loading 3D…'; }
+  }
+}
+
+// ───────────────────────── 3D (steps 1–3) ─────────────────────────
+let T = null, R = null, threeFailed = false, seqTok = 0;
+const SX = 6.4, SY = 7.84, SL = 0.42;                 // 64 dims × 0.1, 784 patches × 0.01, slab thickness
+const yOf = p => SY / 2 - (p + 0.5) * (SY / N);
+const xOf = d => -SX / 2 + (d + 0.5) * (SX / HD);
+const zCube = h => (h - 5.5) * 0.5;
+const zEx = h => (h - 5.5) * 1.05;
+const xFlat = h => (h - 5.5) * (SX + 0.45);
+const headCSS = h => `hsl(${h * 30},70%,60%)`;
+
+async function init3D() {
+  try {
+    T = await import('three');
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    const { CSS2DRenderer, CSS2DObject } = await import('three/addons/renderers/CSS2DRenderer.js');
+    const renderer = new T.WebGLRenderer({ canvas: c3, antialias: true });
+    renderer.setClearColor(0x0e1014, 1);
+    const scene = new T.Scene();
+    const camera = new T.PerspectiveCamera(40, 1, 0.1, 500);
+    camera.position.set(0, 3, 82);
+    const controls = new OrbitControls(camera, c3);
+    controls.enableDamping = true;
+    const labels = new CSS2DRenderer({ element: labelsDiv });
+    scene.add(new T.AmbientLight(0xffffff, 0.8));
+    const dl = new T.DirectionalLight(0xffffff, 1.2); dl.position.set(8, 12, 10); scene.add(dl);
+    const mk = (html, cls = 'lbl') => { const el = document.createElement('div'); el.className = cls; el.innerHTML = html; return new CSS2DObject(el); };
+
+    // 12 slabs = 12 heads, each 784 (tall) × 64 (wide)
+    const slabs = [];
+    for (let h = 0; h < NH; h++) {
+      const g = new T.Group();
+      const geo = new T.BoxGeometry(SX, SY, SL);
+      const color = new T.Color(headCSS(h));
+      const mat = new T.MeshStandardMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.7 });
+      g.add(new T.Mesh(geo, mat));
+      const edgeMat = new T.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+      g.add(new T.LineSegments(new T.EdgesGeometry(geo), edgeMat));
+      const pts = [];
+      for (let r = 1; r < G; r++) { const y = SY / 2 - r * G * (SY / N); pts.push(-SX / 2, y, SL / 2 + 0.002, SX / 2, y, SL / 2 + 0.002); }
+      const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.Float32BufferAttribute(pts, 3));
+      const rowMat = new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.15 });
+      g.add(new T.LineSegments(lg, rowMat));
+      const lab = mk(''); lab.position.set(0, SY / 2 + 0.55, 0); g.add(lab);
+      g.position.set(xFlat(h), 0, 0);
+      scene.add(g);
+      slabs.push({ g, mat, edgeMat, rowMat, lab, tp: new T.Vector3(xFlat(h), 0, 0), op: .5, eop: .9, rop: .2 });
+    }
+
+    // step 2: the sheet Q[p] (12 × 64)
+    const plate = new T.Group();
+    for (let h = 0; h < NH; h++) {
+      const m = new T.Mesh(new T.BoxGeometry(SX, 0.07, SL), new T.MeshStandardMaterial({ color: new T.Color(headCSS(h)), emissive: new T.Color(headCSS(h)).multiplyScalar(0.35) }));
+      m.position.z = zCube(h); plate.add(m);
+    }
+    const plateVox = new T.Mesh(new T.BoxGeometry(0.17, 0.17, SL + 0.06), new T.MeshBasicMaterial({ color: 0xffffff }));
+    plate.add(plateVox);
+    const plateLbl = mk('', 'lbl big'); plateLbl.position.set(0, 0.6, zCube(11)); plate.add(plateLbl);
+    plate.tp = new T.Vector3(); plate.visible = false; scene.add(plate);
+
+    // step 3: row in slab + the 64-vector
+    const rowBar = new T.Mesh(new T.BoxGeometry(SX + 0.04, 0.07, SL + 0.06), new T.MeshBasicMaterial({ color: 0xffffff }));
+    const slabVox = new T.Mesh(new T.BoxGeometry(0.17, 0.17, SL + 0.12), new T.MeshBasicMaterial({ color: 0xffd166 }));
+    const vec = new T.Group(), vecCubes = [];
+    for (let d = 0; d < HD; d++) {
+      const m = new T.Mesh(new T.BoxGeometry(0.09, 0.09, 0.09), new T.MeshStandardMaterial({ color: 0x888888, emissive: 0x111111 }));
+      m.position.x = xOf(d); vec.add(m); vecCubes.push(m);
+    }
+    const vecLbl = mk('', 'lbl big'); vecLbl.position.set(0, 0.32, 0); vec.add(vecLbl);
+    vec.tp = new T.Vector3(); vec.ts = 1; vec.visible = false; rowBar.visible = slabVox.visible = false; scene.add(vec);
+
+    // axis labels
+    const ax = {
+      top: mk('<b>Q</b> : 784 rows (patches) × 768 columns', 'lbl big'),
+      bot: mk('768 columns = 12 heads × 64 dims'),
+      left: mk('784 patches ↓'),
+      d: mk('w = 64 dims (d) →'), p: mk('h = 784 patches (p) ↓'), h: mk('l = 12 heads (h)'),
+    };
+    ax.top.position.set(0, SY / 2 + 1.9, 0); ax.bot.position.set(0, -SY / 2 - 1.3, 0); ax.left.position.set(xFlat(0) - SX / 2 - 2.6, 0, 0);
+    Object.values(ax).forEach(o => scene.add(o));
+
+    R = { renderer, scene, camera, controls, labels, slabs, plate, plateVox, plateLbl, rowBar, slabVox, vec, vecCubes, vecLbl, ax,
+          phase: 0, camAnim: false, camPos: new T.Vector3(), camLook: new T.Vector3() };
+    controls.addEventListener('start', () => { R.camAnim = false; });
+    resize();
+    if (MODE[S.scene] === '3d') { msg.hidden = true; enter3D(S.scene); }
+  } catch (e) {
+    console.error(e); threeFailed = true;
+    if (MODE[S.scene] === '3d') { msg.hidden = false; msg.textContent = '3D view needs internet access to load three.js from cdn.jsdelivr.net. Steps 4–6 work offline.'; }
+  }
+}
+
+function setCam(pos, look) { R.camPos.set(...pos); R.camLook.set(...look); R.camAnim = true; }
+
+function enter3D(sc) {
+  const tok = ++seqTok;
+  const later = (ms, fn) => setTimeout(() => { if (tok === seqTok && S.scene === sc) fn(); }, ms);
+  if (sc === 0) { R.phase = 0; set3D(0, 0); setCam([0, 3, 84], [0, 0, 0]); }
+  if (sc === 1) { R.phase = 0; set3D(1, 0); setCam([12.5, 7, 15.5], [2.8, 0, 0]); later(900, () => { R.phase = 1; set3D(1, 1, true); }); }
+  if (sc === 2) {
+    R.phase = 0; set3D(2, 0); setCam([15, 8, 18], [0, 1, 0]);
+    later(600, () => { R.phase = 1; set3D(2, 1); });
+    later(1500, () => { R.phase = 2; set3D(2, 2, true); });
+  }
+}
+
+function set3D(sc, phase = 0, fresh = false) {
+  if (!R) return;
+  const { slabs, plate, plateVox, plateLbl, rowBar, slabVox, vec, vecCubes, vecLbl, ax } = R;
+  const p = S.p, h = S.h, d = S.d;
+  slabs.forEach((s, i) => {
+    let pos, op, eop, rop, lv = false, txt = `head ${i}<br><span class="dim">cols ${i * 64}–${i * 64 + 63}</span>`;
+    if (sc === 0) { pos = [xFlat(i), 0, 0]; op = .5; eop = .95; rop = .3; lv = true; }
+    else if (sc === 1 || phase === 0) { pos = [0, 0, zCube(i)]; op = .2; eop = .65; rop = .12; }
+    else { const sel = i === h; pos = [0, 0, zEx(i)]; op = sel ? .72 : .06; eop = sel ? 1 : .22; rop = sel ? .35 : .03; lv = sel; txt = `Qt[${i}] : 784 × 64  (head ${i}, all patches)`; }
+    s.tp.set(...pos); s.op = op; s.eop = eop; s.rop = rop; s.lab.visible = lv; s.lab.element.innerHTML = txt;
+  });
+
+  plate.visible = sc === 1 && phase >= 1;
+  if (plate.visible) {
+    if (fresh) plate.position.set(0, yOf(p), 0);
+    plate.tp.set(SX + 2.0, yOf(p), 0);
+    plateVox.position.set(xOf(d), 0, zCube(h));
+    plateLbl.element.innerHTML = `Q[${p}] → 12 × 64 sheet (patch ${p}, all heads)`;
+  }
+
+  const show2 = sc === 2 && phase >= 2;
+  rowBar.visible = slabVox.visible = vec.visible = show2;
+  if (show2) {
+    slabs[h].g.add(rowBar); slabs[h].g.add(slabVox);
+    rowBar.position.set(0, yOf(p), 0); slabVox.position.set(xOf(d), yOf(p), 0);
+    const v = qvec(p, h);
+    vecCubes.forEach((m, j) => { m.material.color.set(valColor(v[j])); m.scale.setScalar(j === d ? 1.7 : 1); });
+    if (fresh) { vec.position.set(0, yOf(p), zEx(h)); vec.scale.setScalar(1); }
+    vec.tp.set(0, SY / 2 + 1.5, zEx(h)); vec.ts = 1.35;
+    vecLbl.element.innerHTML = `Qt[${h}][${p}] → 64 numbers → RoPE`;
+  }
+
+  ax.top.visible = ax.bot.visible = ax.left.visible = sc === 0;
+  ax.d.visible = ax.p.visible = ax.h.visible = sc !== 0;
+  const zf = (sc === 1 || phase === 0) ? zCube(11) : zEx(11);
+  ax.d.position.set(0, -SY / 2 - 0.55, zf + 0.3);
+  ax.p.position.set(-SX / 2 - 0.6, 0, zf);
+  ax.h.position.set(SX / 2 + 0.4, -SY / 2 - 0.35, 0);
+  ax.h.element.innerHTML = sc === 2 && phase >= 1 ? 'l = 12 heads (h) ← now the FIRST index' : 'l = 12 heads (h)';
+}
+
+function update3D(dt) {
+  const k = 1 - Math.exp(-dt * 5);
+  for (const s of R.slabs) {
+    s.g.position.lerp(s.tp, k);
+    s.mat.opacity = lerp(s.mat.opacity, s.op, k);
+    s.edgeMat.opacity = lerp(s.edgeMat.opacity, s.eop, k);
+    s.rowMat.opacity = lerp(s.rowMat.opacity, s.rop, k);
+  }
+  R.plate.position.lerp(R.plate.tp, k * 0.7);
+  R.vec.position.lerp(R.vec.tp, k * 0.7);
+  R.vec.scale.setScalar(lerp(R.vec.scale.x, R.vec.ts, k * 0.7));
+  if (R.camAnim) {
+    R.camera.position.lerp(R.camPos, k * 0.8); R.controls.target.lerp(R.camLook, k * 0.8);
+    if (R.camera.position.distanceTo(R.camPos) < 0.05) R.camAnim = false;
+  }
+  R.controls.update();
+  R.renderer.render(R.scene, R.camera);
+  R.labels.render(R.scene, R.camera);
+}
+
+// ───────────────────────── 2D helpers ─────────────────────────
+function line(x0, y0, x1, y1) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+function text(s, x, y, color = '#e7e9ee', size = 13, align = 'left') { ctx.fillStyle = color; ctx.font = `${size}px ui-monospace,SFMono-Regular,Menlo,monospace`; ctx.textAlign = align; ctx.fillText(s, x, y); ctx.textAlign = 'left'; }
+function arrow(x0, y0, x1, y1, color, w, dashed) {
+  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = w;
+  if (dashed) ctx.setLineDash([3, 3]);
+  line(x0, y0, x1, y1); ctx.setLineDash([]);
+  const a = Math.atan2(y1 - y0, x1 - x0), hl = Math.min(9, Math.hypot(x1 - x0, y1 - y0) * 0.45);
+  ctx.beginPath(); ctx.moveTo(x1, y1);
+  ctx.lineTo(x1 - hl * Math.cos(a - .45), y1 - hl * Math.sin(a - .45));
+  ctx.lineTo(x1 - hl * Math.cos(a + .45), y1 - hl * Math.sin(a + .45));
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+// o: { vec:[x,y], ghost:[x,y], color, hl, arc:[a0, dθ] }   (math angles, y up)
+function drawDial(cx, cy, r, o) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = o.hl ? '#232a38' : '#161a22'; ctx.fill();
+  ctx.strokeStyle = o.hl ? ACC : '#2c3240'; ctx.lineWidth = o.hl ? 2 : 1; ctx.stroke();
+  ctx.strokeStyle = '#242a35'; ctx.lineWidth = 1; line(cx - r, cy, cx + r, cy); line(cx, cy - r, cx, cy + r);
+  const sc = r / 1.45;
+  if (o.arc && Math.abs(o.arc[1]) > 1e-4) {
+    const [a0, dth] = o.arc, ar = r * 0.42;
+    ctx.strokeStyle = o.color; ctx.globalAlpha = 0.55; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, ar, -a0, -(a0 + dth), dth > 0); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  if (o.ghost) arrow(cx, cy, cx + o.ghost[0] * sc, cy - o.ghost[1] * sc, '#6b7280', 1.4, true);
+  if (o.vec) arrow(cx, cy, cx + o.vec[0] * sc, cy - o.vec[1] * sc, o.color, 2.4);
+  ctx.restore();
+}
+
+// ───────────────────────── step 4: split ─────────────────────────
+function drawSplit(now) {
+  const t = clamp((now - S2.t0) / 4200);
+  const v = qvec(S.p, S.h), [pr, pc] = rcOf(S.p);
+  const L = 50, UW = W - L - 40;
+  const uB = ease(clamp((t - .18) / .35)), uC = ease(clamp((t - .6) / .3));
+  const bH = 30, base1 = 112, gapRows = 2 * bH + 46, base2 = base1 + gapRows * uB;
+  const w64 = UW / 64, w32 = UW / 32, bw = lerp(w64, w32, uB) * .7;
+
+  text(`v = Qt[${S.h}][${S.p}]   (head ${S.h} · patch ${S.p} = row ${pr}, col ${pc})   → 64 numbers`, L, 40);
+  ctx.strokeStyle = '#2c3240'; ctx.lineWidth = 1;
+  line(L, base1, L + (uB > 0 ? lerp(UW, 32 * w32, uB) : UW), base1);
+  if (uB > 0) line(L, base2, L + UW, base2);
+
+  if (uB < 1) {
+    ctx.save(); ctx.globalAlpha = 1 - uB; ctx.setLineDash([4, 4]); ctx.strokeStyle = ACC;
+    const xc = L + 32 * w64; line(xc, base1 - bH - 14, xc, base1 + bH + 10);
+    text('✂ cut: 32 | 32', xc + 6, base1 - bH - 4, ACC, 12); ctx.restore();
+  }
+  ctx.save(); ctx.globalAlpha = uB;
+  text('x1 = v[0:32]', L, base1 - bH - 8, '#cfd4dd', 12);
+  text('x2 = v[32:64]', L, base2 - bH - 8, '#cfd4dd', 12);
+  ctx.restore();
+
+  if (uC > 0) {
+    ctx.save();
+    for (let i = 0; i < 32; i++) {
+      const x = L + (i + .5) * w32;
+      ctx.globalAlpha = uC * (S2.hover === i ? 1 : .35);
+      ctx.strokeStyle = i < 16 ? ROW : COL; ctx.lineWidth = S2.hover === i ? 2 : 1; ctx.setLineDash([3, 3]);
+      line(x, base1 + 6, x, base2 - 6);
+    }
+    ctx.restore();
+  }
+
+  for (let j = 0; j < 64; j++) {
+    const sec = j >= 32, i = sec ? j - 32 : j;
+    const x = lerp(L + (j + .5) * w64, L + (i + .5) * w32, uB);
+    const base = sec ? base2 : base1, hv = v[j] * bH;
+    ctx.fillStyle = valColor(v[j]);
+    ctx.fillRect(x - bw / 2, hv > 0 ? base - hv : base, bw, Math.max(1, Math.abs(hv)));
+    if (uC > 0) { ctx.globalAlpha = uC; ctx.fillStyle = i < 16 ? ROW : COL; ctx.fillRect(x - bw / 2, base + bH + 4, bw, 3); ctx.globalAlpha = 1; }
+    if (S2.hover === i && uC > .3) { ctx.strokeStyle = ACC; ctx.lineWidth = 1.5; ctx.strokeRect(x - bw / 2 - 2, base - bH - 2, bw + 4, 2 * bH + 4); }
+    if (uB < .5 ? j % 8 === 0 : i % 4 === 0) text(String(j), x, base + bH + 20, MUTED, 10, 'center');
+  }
+
+  const sp = UW / 16, r = Math.max(12, Math.min(sp * .36, 34));
+  const dz = base1 + gapRows + bH + 62, y1 = dz + r + 6, y2 = y1 + 2 * r + 58;
+  S2.layout = { dials: [], bars: { L, w32, top: base1 - bH, bot: base1 + gapRows + bH } };
+  ctx.save(); ctx.globalAlpha = uC;
+  text('pairs 0–15 · arrow i = (v[i], v[i+32]) · turned by the patch ROW', L, dz - 8, ROW, 12);
+  text('pairs 16–31 · turned by the patch COLUMN', L, y2 - r - 14, COL, 12);
+  for (let i = 0; i < 32; i++) {
+    const cx = L + (i % 16 + .5) * sp, cy = i < 16 ? y1 : y2;
+    drawDial(cx, cy, r, { vec: [v[i], v[i + 32]], color: i < 16 ? ROW : COL, hl: S2.hover === i });
+    text(String(i), cx, cy + r + 13, MUTED, 10, 'center');
+    S2.layout.dials.push({ i, cx, cy, r });
+  }
+  const hi = S2.hover;
+  if (hi >= 0) text(`pair ${hi} = (v[${hi}], v[${hi + 32}]) = (${v[hi].toFixed(3)}, ${v[hi + 32].toFixed(3)})  → arrow  · rotated by ${hi < 16 ? 'ROW' : 'COL'}`, L, y2 + r + 40, ACC, 13);
+  else text('hover a dial or a bar', L, y2 + r + 40, MUTED, 12);
+  ctx.restore();
+}
+
+// ───────────────────────── step 5: rotate ─────────────────────────
+function stepPos(dt) {
+  for (const a of ['row', 'col']) {
+    const key = a + 'Shown', tgt = S2[a], cur = S2[key];
+    if (S2.walking) { const step = 3.2 * dt, d = tgt - cur; S2[key] = Math.abs(d) <= step ? tgt : cur + Math.sign(d) * step; }
+    else S2[key] = Math.abs(tgt - cur) < 1e-3 ? tgt : cur + (tgt - cur) * (1 - Math.exp(-dt * 5));
+  }
+  if (S2.walking && S2.rowShown === S2.row && S2.colShown === S2.col) S2.walking = false;
+}
+function pairInfo() {
+  const i = S2.selPair, v = S2.v, k = i < 16 ? i : i - 16, w = OMEGA[k], pos = i < 16 ? S2.rowShown : S2.colShown;
+  const th = pos * w, x1 = v[i], x2 = v[i + 32], c = Math.cos(th), s = Math.sin(th);
+  const y1 = x1 * c - x2 * s, y2 = x2 * c + x1 * s;
+  return `pair ${i} = (v[${i}], v[${i + 32}])  uses ${i < 16 ? 'ROW' : 'COL'}
+ω_${k} = ${w.toPrecision(3)}
+
+before  (x1, x2) = (${f3(x1)}, ${f3(x2)})
+        length   = ${Math.hypot(x1, x2).toFixed(4)}
+θ = ${pos.toFixed(2)} × ${w.toPrecision(3)} = ${th.toFixed(3)} rad  (${degOf(th)}°)
+after  (x1',x2') = (${f3(y1)}, ${f3(y2)})
+        length   = ${Math.hypot(y1, y2).toFixed(4)}   ← same`;
+}
+function drawRotate(now, dt) {
+  stepPos(dt);
+  const v = S2.v, rs = S2.rowShown, cs = S2.colShown, vr = rope(v, rs, cs);
+  const cell = Math.max(5, Math.min(8, Math.floor((H - 170) / 28))), gx = 22, gy = 80, gw = 28 * cell;
+  text('patch position', gx, gy - 34, '#e7e9ee', 13);
+  text(`row ${rs.toFixed(1)} · col ${cs.toFixed(1)}`, gx, gy - 14, ACC, 12);
+  for (let r = 0; r < G; r++) for (let c = 0; c < G; c++) {
+    ctx.fillStyle = r === S2.row ? 'rgba(76,201,240,.28)' : c === S2.col ? 'rgba(248,150,30,.28)' : '#1b1f28';
+    ctx.fillRect(gx + c * cell, gy + r * cell, cell - 1, cell - 1);
+  }
+  ctx.fillStyle = ACC; ctx.beginPath(); ctx.arc(gx + (cs + .5) * cell, gy + (rs + .5) * cell, cell * .75, 0, Math.PI * 2); ctx.fill();
+  text('col 0 → 27', gx, gy + gw + 16, COL, 11);
+  text('row 0 ↓ 27', gx, gy + gw + 32, ROW, 11);
+  text('(click to move)', gx, gy + gw + 50, MUTED, 11);
+
+  const ax = gx + gw + 40, aw = W - ax - 24, sp = aw / 16, r = Math.max(11, Math.min(sp * .38, 34));
+  const y1 = gy + r + 18, y2 = y1 + 2 * r + 78;
+  text(`pairs 0–15 · θ = row × ω = ${rs.toFixed(1)} × ω`, ax, y1 - r - 12, ROW, 12);
+  text(`pairs 16–31 · θ = col × ω = ${cs.toFixed(1)} × ω`, ax, y2 - r - 12, COL, 12);
+  S2.layout = { dials: [], grid: { gx, gy, cell } };
+  for (let i = 0; i < 32; i++) {
+    const cx = ax + (i % 16 + .5) * sp, cy = i < 16 ? y1 : y2, th = pairAngle(i, rs, cs);
+    const a0 = Math.atan2(v[i + 32], v[i]);
+    drawDial(cx, cy, r, { ghost: [v[i], v[i + 32]], vec: [vr[i], vr[i + 32]], color: i < 16 ? ROW : COL, hl: S2.selPair === i, arc: [a0, th % (2 * Math.PI)] });
+    text(`${degOf(th)}°`, cx, cy + r + 13, '#cfd4dd', 10, 'center');
+    S2.layout.dials.push({ i, cx, cy, r });
+  }
+  for (let k = 0; k < 16; k++) {
+    const w = OMEGA[k];
+    text(w >= 0.01 ? w.toFixed(2) : w.toExponential(0), ax + (k + .5) * sp, y1 + r + 29, MUTED, 9.5, 'center');
+  }
+  text('ω (rad per step) — same for row-dial k and col-dial 16+k', ax, y1 + r + 44, MUTED, 10);
+
+  const bH = 22, by = y2 + r + 58, by2 = by + 2 * bH + 30;
+  if (by2 + bH + 26 < H) {
+    const bw = aw / 64;
+    text('before: v', ax, by - bH - 6, '#cfd4dd', 11);
+    text('after: rope(v, row, col)', ax, by2 - bH - 6, '#cfd4dd', 11);
+    ctx.strokeStyle = '#2c3240'; line(ax, by, ax + aw, by); line(ax, by2, ax + aw, by2);
+    for (let d = 0; d < 64; d++) {
+      const x = ax + d * bw + bw * .15;
+      for (const [arr, base] of [[v, by], [vr, by2]]) {
+        const hv = arr[d] * bH; ctx.fillStyle = valColor(arr[d]);
+        ctx.fillRect(x, hv > 0 ? base - hv : base, bw * .7, Math.max(1, Math.abs(hv)));
+      }
+      ctx.fillStyle = dimIsRow(d) ? ROW : COL; ctx.fillRect(x, by2 + bH + 6, bw * .7, 3);
+    }
+    text('dim colour: row-encoding / col-encoding', ax, by2 + bH + 22, MUTED, 10);
+  }
+  if (now - S2.lastInfo > 90) { const el = document.getElementById('pairInfo'); if (el) el.textContent = pairInfo(); S2.lastInfo = now; }
+}
+
+// ───────────────────────── step 6: why ─────────────────────────
+function heatCompute() {
+  const q = qvec(S.p, S.h), k = S2.keySame ? q : kvec(S.p, S.h);
+  const qa = rope(q, S2.A[0], S2.A[1]);
+  const arr = new Float32Array(N); let m = 1e-9;
+  for (let b = 0; b < N; b++) { const [r, c] = rcOf(b); const s = dot(qa, rope(k, r, c)) / 8; arr[b] = s; m = Math.max(m, Math.abs(s)); }
+  S2.heat = { arr, m, q, k };
+}
+const scoreAB = (A, B) => dot(rope(S2.heat.q, A[0], A[1]), rope(S2.heat.k, B[0], B[1])) / 8;
+function shiftTest() {
+  const opts = [[3, 2], [-3, -2], [3, -2], [-3, 2], [1, 1], [-1, -1], [2, 0], [-2, 0]];
+  const ok = (P, d) => P[0] + d[0] >= 0 && P[0] + d[0] < G && P[1] + d[1] >= 0 && P[1] + d[1] < G;
+  const sh = opts.find(d => ok(S2.A, d) && ok(S2.B, d)); if (!sh) return;
+  const s1 = scoreAB(S2.A, S2.B), A0 = [...S2.A], B0 = [...S2.B];
+  S2.A = [S2.A[0] + sh[0], S2.A[1] + sh[1]]; S2.B = [S2.B[0] + sh[0], S2.B[1] + sh[1]];
+  heatCompute();
+  const s2 = scoreAB(S2.A, S2.B);
+  const fmt = P => `(${String(P[0]).padStart(2)},${String(P[1]).padStart(2)})`;
+  S2.log.unshift(`shift by (${sh[0] > 0 ? '+' : ''}${sh[0]}, ${sh[1] > 0 ? '+' : ''}${sh[1]})
+  before: A${fmt(A0)} B${fmt(B0)} Δ(${A0[0] - B0[0]},${A0[1] - B0[1]})  score ${s1.toFixed(6)}
+  after : A${fmt(S2.A)} B${fmt(S2.B)} Δ(${S2.A[0] - S2.B[0]},${S2.A[1] - S2.B[1]})  score ${s2.toFixed(6)}  ${Math.abs(s1 - s2) < 1e-9 ? '✓ identical' : ''}`);
+  S2.log = S2.log.slice(0, 5);
+  const el = document.getElementById('log'); if (el) el.textContent = S2.log.join('\n\n');
+}
+function drawWhy() {
+  if (!S2.heat) heatCompute();
+  const { arr, m, q, k } = S2.heat;
+  const cell = Math.floor(Math.max(8, Math.min((H - 150) / 28, (W * .5) / 28))), gx = 28, gy = 72, gw = 28 * cell;
+  text('score(A → B) for every key patch B', gx, gy - 30, '#e7e9ee', 13);
+  text(`query A = (row ${S2.A[0]}, col ${S2.A[1]})`, gx, gy - 12, QC, 12);
+  for (let b = 0; b < N; b++) {
+    const [r, c] = rcOf(b);
+    ctx.fillStyle = valColor(arr[b] / m);
+    ctx.fillRect(gx + c * cell, gy + r * cell, cell - 1, cell - 1);
+  }
+  const ring = (P, color, ch) => {
+    const x = gx + (P[1] + .5) * cell, y = gy + (P[0] + .5) * cell;
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, cell * .75, 0, Math.PI * 2); ctx.stroke();
+    text(ch, x, y + 4, color, 11, 'center');
+  };
+  ring(S2.B, KC, 'B'); ring(S2.A, QC, 'A');
+  const ly = gy + gw + 14, lw = Math.min(gw, 260);
+  for (let i = 0; i < lw; i++) { ctx.fillStyle = valColor((i / (lw - 1)) * 2 - 1); ctx.fillRect(gx + i, ly, 1, 10); }
+  text('low', gx, ly + 24, MUTED, 10); text('0', gx + lw / 2, ly + 24, MUTED, 10, 'center'); text('high', gx + lw, ly + 24, MUTED, 10, 'right');
+  S2.layout = { grid: { gx, gy, cell } };
+
+  const rx = gx + gw + 34, rw = W - rx - 20;
+  if (rw < 160) return;
+  const i = S2.pairView, isRow = i < 16, kk = isRow ? i : i - 16, w = OMEGA[kk];
+  const pA = isRow ? S2.A[0] : S2.A[1], pB = isRow ? S2.B[0] : S2.B[1];
+  const thA = pA * w, thB = pB * w;
+  const r = Math.max(50, Math.min(rw * .3, 105, (H - 260) / 2.4)), cx = rx + rw / 2, cy = gy + 34 + r;
+  text(`pair ${i} (${isRow ? 'row' : 'col'} pair, ω = ${w.toPrecision(3)})`, rx, gy - 12, isRow ? ROW : COL, 12);
+  const qa = [q[i], q[i + 32]], kb = [k[i], k[i + 32]];
+  const rot = (u, t) => [u[0] * Math.cos(t) - u[1] * Math.sin(t), u[1] * Math.cos(t) + u[0] * Math.sin(t)];
+  const qr = rot(qa, thA), kr = rot(kb, thB);
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = '#161a22'; ctx.fill(); ctx.strokeStyle = '#2c3240'; ctx.stroke();
+  ctx.strokeStyle = '#242a35'; line(cx - r, cy, cx + r, cy); line(cx, cy - r, cx, cy + r);
+  const aq = Math.atan2(qr[1], qr[0]), ak = Math.atan2(kr[1], kr[0]);
+  let diff = aq - ak; while (diff > Math.PI) diff -= 2 * Math.PI; while (diff < -Math.PI) diff += 2 * Math.PI;
+  ctx.strokeStyle = ACC; ctx.globalAlpha = .7; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, r * .35, -ak, -(ak + diff), diff > 0); ctx.stroke(); ctx.globalAlpha = 1;
+  const sc = r / 1.45;
+  arrow(cx, cy, cx + qr[0] * sc, cy - qr[1] * sc, QC, 3);
+  arrow(cx, cy, cx + kr[0] * sc, cy - kr[1] * sc, KC, 3);
+  ctx.restore();
+  let ty = cy + r + 28;
+  const ln = (s, c = '#cfd4dd', sz = 12) => { text(s, rx, ty, c, sz); ty += sz + 8; };
+  ln(`q turned by θ_A = ${pA} × ω`, QC);
+  ln(`k turned by θ_B = ${pB} × ω`, KC);
+  ln(`gap only depends on ${pA} − ${pB} = ${pA - pB}`, ACC);
+  ty += 6;
+  const s = scoreAB(S2.A, S2.B);
+  ln(`A = (${S2.A[0]}, ${S2.A[1]})   B = (${S2.B[0]}, ${S2.B[1]})`, '#e7e9ee');
+  ln(`Δ = A − B = (${S2.A[0] - S2.B[0]}, ${S2.A[1] - S2.B[1]})`, '#e7e9ee');
+  ln(`score(A,B) = ${s.toFixed(6)}`, ACC, 15);
+  ln('(sum over all 32 pairs, ÷ 8)', MUTED, 11);
+}
+
+// ───────────────────────── input on the 2D canvas ─────────────────────────
+function hitDial(x, y) { const L = S2.layout; if (!L || !L.dials) return -1; for (const d of L.dials) if (Math.hypot(x - d.cx, y - d.cy) <= d.r + 3) return d.i; return -1; }
+function hitGrid(x, y) {
+  const g = S2.layout && S2.layout.grid; if (!g) return null;
+  const c = Math.floor((x - g.gx) / g.cell), r = Math.floor((y - g.gy) / g.cell);
+  return r >= 0 && r < G && c >= 0 && c < G ? [r, c] : null;
+}
+c2.addEventListener('mousemove', e => {
+  const x = e.offsetX, y = e.offsetY;
+  if (S.scene === 3) {
+    let i = hitDial(x, y);
+    const b = S2.layout && S2.layout.bars;
+    if (i < 0 && b && y >= b.top && y <= b.bot && x >= b.L && x < b.L + 32 * b.w32) i = Math.floor((x - b.L) / b.w32);
+    S2.hover = i;
+  }
+  c2.style.cursor = (S.scene === 4 && (hitDial(x, y) >= 0 || hitGrid(x, y))) || (S.scene === 5 && hitGrid(x, y)) ? 'pointer' : 'default';
+});
+c2.addEventListener('mouseleave', () => { S2.hover = -1; });
+c2.addEventListener('click', e => {
+  const x = e.offsetX, y = e.offsetY;
+  if (S.scene === 4) {
+    const i = hitDial(x, y); if (i >= 0) { S2.selPair = i; return; }
+    const g = hitGrid(x, y); if (g) { S2.walking = false; [S2.row, S2.col] = g; syncRC(); }
+  }
+  if (S.scene === 5) {
+    const g = hitGrid(x, y); if (!g) return;
+    if (S2.clickMode === 'A') { S2.A = g; heatCompute(); } else S2.B = g;
+  }
+});
+
+// ───────────────────────── loop ─────────────────────────
+function resize() {
+  const r = stage.getBoundingClientRect(); W = r.width; H = r.height; DPR = window.devicePixelRatio || 1;
+  c2.width = Math.round(W * DPR); c2.height = Math.round(H * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (R) { R.renderer.setPixelRatio(DPR); R.renderer.setSize(W, H, false); R.camera.aspect = W / H; R.camera.updateProjectionMatrix(); R.labels.setSize(W, H); }
+}
+new ResizeObserver(resize).observe(stage);
+
+let last = performance.now();
+const DRAW2D = { 3: drawSplit, 4: drawRotate, 5: drawWhy };
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (MODE[S.scene] === '3d') { if (R) update3D(dt); }
+  else { ctx.clearRect(0, 0, W, H); DRAW2D[S.scene](now, dt); }
+  requestAnimationFrame(loop);
+}
+
+buildNav();
+resize();
+setScene(0);
+requestAnimationFrame(loop);
+init3D();
+</script>
+</body>
+</html>
