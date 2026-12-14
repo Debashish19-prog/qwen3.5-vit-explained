@@ -4,6 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Qwen3.5 ViT patches</title>
+<meta name="description" content="How the vision transformer in Qwen3.5-0.8B turns a photo into 784 patches and then 196 image tokens: patches, attention, the MLP and the merger, drawn step by step, with a 3D explorer and a patch size experiment.">
+<!-- Link preview on X and other sites: title, text and a 1200 × 630 card (og.png) -->
+<meta property="og:type" content="article">
+<meta property="og:title" content="Inside the ViT of Qwen3.5-0.8B">
+<meta property="og:description" content="How the vision transformer in Qwen3.5-0.8B turns a photo into 784 patches and then 196 image tokens, drawn step by step. With a 3D explorer of one block and a patch size experiment.">
+<meta property="og:url" content="https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/">
+<meta property="og:image" content="https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A photo of the Matterhorn cut by a coloured grid into 28 by 28 patches, beside the title Inside the ViT of Qwen3.5-0.8B.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Inside the ViT of Qwen3.5-0.8B">
+<meta name="twitter:description" content="How the vision transformer in Qwen3.5-0.8B turns a photo into 784 patches and then 196 image tokens, drawn step by step.">
+<meta name="twitter:image" content="https://qwen3-5-vit-explained.kalitadebashish19-6d1.workers.dev/og.png">
+<meta name="twitter:image:alt" content="A photo of the Matterhorn cut by a coloured grid into 28 by 28 patches, beside the title Inside the ViT of Qwen3.5-0.8B.">
 <meta name="claude:search" content="An illustrated blog post on how the vision transformer in Qwen3.5-0.8B cuts a 448 by 448 image into 16 by 16 pixel patches. A scrubbable animation in a dark math-video style shows a photo of the Matterhorn, its size, coloured grid lines, rows and columns numbered 1 to 28, a zoom into the first 16 by 16 patch and 784 patches drifting apart. A second animation zooms into single pixels to show their red, green and blue values and splits the image into three channels. A third shows one patch from two identical frames being scaled, flattened into 1536 numbers, multiplied by the real patch-embedding weights and shown as a 3D block; a fourth adds the learned position embeddings, and a fifth walks through LayerNorm one token at a time. A sixth shows one head's query, key and value projections from 768 numbers to 64. A seventh rotates q and k with RoPE, and an eighth shows attention scores, softmax and the weighted sum of values on 7 image patches. A ninth sends one token through the MLP, 768 to 3072 to 768 neurons with GELU. A tenth shows the merger: a LayerNorm, each 2 by 2 group of patches glued into 3072 numbers, 3072 to 3072 with GELU and 3072 to 1024, giving 196 image tokens that take their place in the prompt. A button opens a small 3D explorer of one ViT block, with 16 tokens, 3 heads and an MLP drawn as neurons and weights, where every number is readable and hovering a matrix shows its width and height. All have play and pause, a timeline slider and chapter buttons, and you can load your own photo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
