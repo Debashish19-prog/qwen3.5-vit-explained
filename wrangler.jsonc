@@ -1,0 +1,7 @@
+{
+  // Cloudflare Workers config: serves the blog/ folder as a static site.
+  // "name" must match the Worker's project name in the Cloudflare dashboard.
+  "name": "qwen3-5-vit-explained",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./blog" }
+}

@@ -6,7 +6,7 @@ An illustrated walk through the vision transformer (ViT) inside **Qwen3.5-0.8B**
 
 | Path | What it is |
 |---|---|
-| [`blog/vit.html`](blog/vit.html) | The blog post. Open it in a browser. Nine scrubbable animations, from pixels to the MLP; most use the model's real weights. |
+| [`blog/index.html`](blog/index.html) | The blog post. Open it in a browser. Nine scrubbable animations, from pixels to the MLP; most use the model's real weights. |
 | [`blog/attention3d.html`](blog/attention3d.html) | The 3D block explorer, opened from the tab on the right of the blog. A small version of one ViT block (16 tokens, 12 numbers each, 3 heads, an MLP of 12 → 48 → 12) where every number is readable. Its weights are made up. |
 | [`blog/viT.txt`](blog/viT.txt) | The draft text and animation notes behind the blog. |
 | [`blog/matterhorn_448.jpg`](blog/matterhorn_448.jpg) | The photo used throughout, 448 × 448. |
@@ -16,7 +16,7 @@ An illustrated walk through the vision transformer (ViT) inside **Qwen3.5-0.8B**
 
 ## Viewing the blog
 
-Open `blog/vit.html` in a browser; `blog/attention3d.html` must stay next to it. The pages load fonts, KaTeX and three.js from public CDNs, so they need an internet connection.
+Open `blog/index.html` in a browser; `blog/attention3d.html` must stay next to it. The pages load fonts, KaTeX and three.js from public CDNs, so they need an internet connection.
 
 ## Building the video
 
@@ -29,6 +29,6 @@ This needs manim, ffmpeg, edge-tts and mutagen; the install commands are at the 
 
 ## Credits
 
-- Photo: *the Matterhorn reflected in the Riffelsee*, by Dirk Beyer, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Matterhorn_Riffelsee_2005-06-11_(cropped).jpg); cropped and resized to 448 × 448. The same photo is embedded in `blog/vit.html` and `blog/attention3d.html`. Anyone reusing it must credit it and share it under the same licence.
+- Photo: *the Matterhorn reflected in the Riffelsee*, by Dirk Beyer, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Matterhorn_Riffelsee_2005-06-11_(cropped).jpg); cropped and resized to 448 × 448. The same photo is embedded in `blog/index.html` and `blog/attention3d.html`. Anyone reusing it must credit it and share it under the same licence.
 - The 3D explorer is inspired by Brendan Bycroft's [LLM Visualization](https://bbycroft.net/llm).
 - Model: [Qwen3.5-0.8B](https://huggingface.co/Qwen) by the Qwen team.
