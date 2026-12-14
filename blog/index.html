@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Qwen3.5 ViT patches</title>
-<meta name="claude:search" content="An illustrated blog post on how the vision transformer in Qwen3.5-0.8B cuts a 448 by 448 image into 16 by 16 pixel patches. A scrubbable animation in a dark math-video style shows a photo of the Matterhorn, its size, coloured grid lines, rows and columns numbered 1 to 28, a zoom into the first 16 by 16 patch and 784 patches drifting apart. A second animation zooms into single pixels to show their red, green and blue values and splits the image into three channels. A third shows one patch from two identical frames being scaled, flattened into 1536 numbers, multiplied by the real patch-embedding weights and shown as a 3D block; a fourth adds the learned position embeddings, and a fifth walks through LayerNorm one token at a time. A sixth shows one head's query, key and value projections from 768 numbers to 64. A seventh rotates q and k with RoPE, and an eighth shows attention scores, softmax and the weighted sum of values on 7 image patches. A ninth sends one token through the MLP, 768 to 3072 to 768 neurons with GELU. A button opens a small 3D explorer of one ViT block, with 16 tokens, 3 heads and an MLP drawn as neurons and weights, where every number is readable and hovering a matrix shows its width and height. All have play and pause, a timeline slider and chapter buttons, and you can load your own photo.">
+<meta name="claude:search" content="An illustrated blog post on how the vision transformer in Qwen3.5-0.8B cuts a 448 by 448 image into 16 by 16 pixel patches. A scrubbable animation in a dark math-video style shows a photo of the Matterhorn, its size, coloured grid lines, rows and columns numbered 1 to 28, a zoom into the first 16 by 16 patch and 784 patches drifting apart. A second animation zooms into single pixels to show their red, green and blue values and splits the image into three channels. A third shows one patch from two identical frames being scaled, flattened into 1536 numbers, multiplied by the real patch-embedding weights and shown as a 3D block; a fourth adds the learned position embeddings, and a fifth walks through LayerNorm one token at a time. A sixth shows one head's query, key and value projections from 768 numbers to 64. A seventh rotates q and k with RoPE, and an eighth shows attention scores, softmax and the weighted sum of values on 7 image patches. A ninth sends one token through the MLP, 768 to 3072 to 768 neurons with GELU. A tenth shows the merger: a LayerNorm, each 2 by 2 group of patches glued into 3072 numbers, 3072 to 3072 with GELU and 3072 to 1024, giving 196 image tokens that take their place in the prompt. A button opens a small 3D explorer of one ViT block, with 16 tokens, 3 heads and an MLP drawn as neurons and weights, where every number is readable and hovering a matrix shows its width and height. All have play and pause, a timeline slider and chapter buttons, and you can load your own photo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -96,7 +96,7 @@ figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-t
 <body>
 <main>
   <div class="col">
-    <div class="tag"><b>Part 1</b> from pixels to one ViT block</div>
+    <div class="tag"><b>Part 1</b> from pixels to image tokens</div>
     <h1>Inside the ViT of Qwen3.5-0.8B</h1>
     <p>Hi, today we'll walk through the vision transformer (ViT) inside Qwen3.5-0.8B. The ViT is the part of the model that looks at pictures. Qwen3.5-0.8B is a small AI model (it has about 0.8 billion learned numbers inside it) that can read text and also look at images. But its language part only understands lists of numbers called tokens. So the job of the ViT is easy to say: turn a picture into a list of tokens that the language part can read, just like the words of a sentence.</p>
     <p>Let's take an image of size 448 × 448. We cut it into patches of 16 × 16 pixels. That gives 448 ÷ 16 = 28 patches per side, so 28 × 28 = 784 patches in total.</p>
@@ -352,6 +352,37 @@ softmax  = [7.39/11.11, 2.72/11.11, 1/11.11] = [0.67, 0.24, 0.09]</pre>
   </div>
 
   <div class="col">
+    <h2>The merger: four patches become one token</h2>
+    <p>Block 1 is followed by 11 more blocks just like it, each with its own learned weights. After the last one we still have 784 tokens of 768 numbers. That is a long list for the language model to read, and the tokens are the wrong width: the language part of Qwen3.5-0.8B works with tokens of 1024 numbers. The last piece of the ViT, the <b>merger</b>, fixes both. It joins every 2 × 2 square of neighbouring patches into one token, in four steps:</p>
+    <ul>
+      <li><b>LayerNorm</b> on each patch, with the merger's own γ and β. The 12 blocks leave some tokens with very big numbers: in our photo, patch 3 has σ = 86.96, and its number 146 is −1648.9. LayerNorm first brings every patch back to the same scale.</li>
+      <li><b>Glue 2 × 2 neighbours.</b> Remember that the patches were listed in 2 × 2 blocks: patches 0, 1, 2, 3 are the top-left square, 4, 5, 6, 7 the square next to it, and so on. So every 4 rows that sit next to each other in the list are one square of the image, and gluing them side by side is only a reshape: (784, 768) → (196, 3072). No number changes. This is the reason for that unusual order.</li>
+      <li><b>Linear 3072 → 3072, then GELU.</b> This is where the 4 patches really get mixed: each of the 3072 new numbers is a recipe over all 3072 inputs, so over all four patches at once. This GELU is the exact one, 0.5 · x · (1 + erf(x / √2)); the blocks used the tanh shortcut. The two curves never differ by more than 0.0005.</li>
+      <li><b>Linear 3072 → 1024.</b> Every group becomes one vector of 1024 numbers, the width of a text token.</li>
+    </ul>
+<pre class="calc">(784, 768)   LayerNorm, each patch        (784, 768)
+             glue each 2 × 2 group        (196, 3072)
+             × W₁ + b₁, then GELU         (196, 3072)
+             × W₂ + b₂                    (196, 1024)</pre>
+    <p>Each of the 196 tokens covers a 32 × 32 pixel square of the photo. Why merge at all? Four times fewer tokens means a much shorter list for the language model, so each of its layers has less to do and less to remember. The ViT has already looked closely at every 16 × 16 patch; the merger packs what it found into fewer, richer tokens.</p>
+  </div>
+
+  <figure class="stage" id="fig10">
+    <div class="screen"><canvas role="img" aria-label="Animation: the 784 by 768 matrix of tokens after all 12 blocks, with real values. Each patch's standard deviation and largest number are shown, then every row is normalized by the merger's LayerNorm with its own gamma and beta. The photo is zoomed in to show that the patches are numbered in 2 by 2 squares, 0 to 3 in the first square, giving 14 by 14 = 196 groups. The four normalized rows of the first square slide side by side into one row of 3072 numbers while their pixels join into one 32 by 32 square, and the same is done for every group, giving a 196 by 3072 matrix. It is multiplied by the merger's real 3072 by 3072 weight matrix and bias, passed through GELU, with real numbers sliding onto the curve, and multiplied by the real 3072 by 1024 weight matrix and bias. The result is 196 image tokens of 1024 numbers, shown in a prompt between vision start and vision end tokens, followed by the words Describe this photo."></canvas></div>
+    <div class="ctl">
+      <button class="btn play" id="fig10-play" type="button"></button>
+      <input type="range" class="scrub" id="fig10-scrub" min="0" max="63000" step="10" value="0" aria-label="Time in the merger animation">
+      <span class="clock"></span>
+    </div>
+    <div class="steps"></div>
+    <figcaption>Real values from Qwen3.5-0.8B: the Matterhorn's tokens after all 12 blocks, and the merger's LayerNorm, W₁ (3072 × 3072), b₁, W₂ (3072 × 1024) and b₂ from the published checkpoint. This animation always uses the Matterhorn photo.</figcaption>
+  </figure>
+
+  <div class="col">
+    <p>These 196 vectors are the <b>image tokens</b>, and they are what the ViT hands over. When we send a photo with a question, the prompt holds 196 placeholder tokens between &lt;|vision_start|&gt; and &lt;|vision_end|&gt;, and the model swaps the image tokens in for them. From there on, the language model treats them like the words around them. (It also gives each one a position made of time, row and column, called MRoPE, so it still knows where in the picture each token came from.)</p>
+  </div>
+
+  <div class="col">
     <h2>The numbers</h2>
     <table class="facts">
       <tr><td>Image size</td><td>448 × 448 px</td></tr>
@@ -366,9 +397,12 @@ softmax  = [7.39/11.11, 2.72/11.11, 1/11.11] = [0.67, 0.24, 0.09]</pre>
       <tr><td>LayerNorm</td><td>per token, over 768 numbers</td></tr>
       <tr><td>Attention</td><td>12 heads × 64</td></tr>
       <tr><td>MLP</td><td>768 → 3072 → 768, GELU</td></tr>
+      <tr><td>ViT blocks</td><td>12</td></tr>
+      <tr><td>Merger</td><td>4 × 768 = 3072 → 3072 → 1024</td></tr>
+      <tr><td>Image tokens</td><td><b>784 ÷ 4 = 196</b></td></tr>
     </table>
     <p class="aside">448 is a multiple of 32 (16-pixel patches, later merged 2 × 2), so the real image processor feeds this image in without resizing it.</p>
-    <p>Next, the same block repeats 11 more times; then the 2 × 2 merger turns the 784 patches into 196 image tokens for the language model.</p>
+    <p>That is the whole ViT: 602,112 pixel values in, 196 image tokens of 1024 numbers out, ready for the language model.</p>
   </div>
 </main>
 <div class="tabs">
@@ -1880,6 +1914,412 @@ function thumb9(r, c, x, y, s, a) {
   ctx.save(); ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true; ctx.drawImage(src, c * 16, r * 16, 16, 16, x, y, s, s); ctx.strokeStyle = C.yel; ctx.lineWidth = 1.5; ctx.strokeRect(x, y, s, s); ctx.restore();
 }
 
+/* ---------- figure 10: the 2 × 2 merger, 784 patches → 196 image tokens ---------- */
+// MRG: real values of Qwen3.5-0.8B for the Matterhorn after all 12 blocks. H: patches 0–7 and 780–783 at numbers
+// 1, 2, 3, 767, 768, with μ, σ and the largest |number| of each over all 768; Hn: the same after the merger's LayerNorm
+// (its γ and β at those numbers); G: the glued rows of groups 0, 1, 195 at columns 1, 2, 3072; W1, b1, W2, b2: the
+// merger's real weights at a few rows and columns (input × output); Z = G·W₁ + b₁, A = GELU(Z) and the image tokens
+// O = A·W₂ + b₂ at outputs 1, 2, 3, n−1, n; z12: Z of group 0 at outputs 1–14. Always the Matterhorn photo.
+const MRG = {"pt":[0,1,2,3,4,5,6,7,780,781,782,783],"d":[0,1,2,766,767],"gj":[0,1,3071],"go":[0,1,2,3070,3071],"oo":[0,1,2,1022,1023],"gr":[0,1,195],"H":[[0.275,0.821,-0.377,1.614,1.695],[1.563,-0.365,1.627,0.84,3.403],[2.079,-0.542,2.302,0.891,5.035],[19.698,2.479,28.718,12.351,49.358],[1.602,-0.452,0.663,0.977,1.276],[2.224,-0.749,0.719,-0.864,1.716],[13.044,1.867,18.848,9.414,33.651],[11.934,2.134,16.847,7.312,28.281],[14.136,2.726,19.522,8.168,34.366],[1.2,1.325,-0.55,0.451,2.054],[5.226,0.938,6.692,2.791,13.978],[0.605,0.696,-0.738,0.633,1.921]],"mu":[0.0071,-0.0902,-0.1554,-3.1697,0.0034,-0.019,-2.0527,-1.7582,-2.2161,-0.0651,-0.7276,0.0145],"sg":[1.9302,4.778,7.3175,86.9575,1.8194,2.0844,57.3412,48.7774,61.8756,3.4527,22.0226,1.3045],"mx":[34.3,88.7,136.2,1648.9,34.7,38.4,1086.1,922.5,1170.6,62.4,415.5,18.5],"Hn":[[-0.2096,0.6441,-0.9404,1.1128,0.4321],[0.1414,-0.2093,-0.0115,0.0268,0.2068],[0.0724,-0.2011,-0.0506,-0.0612,0.1724],[0.0005,0.0088,0.0008,-0.0007,0.0072],[1.0444,-0.5533,-0.0064,0.6064,0.1571],[1.3787,-0.7308,-0.0202,-0.9955,0.3661],[0.001,0.0148,-0.0028,0.0359,0.0363],[0.0306,0.0352,0.0254,0.012,0.0256],[0.0027,0.0353,-0.0248,-0.0189,-0.013],[0.176,0.6104,-0.8433,-0.0499,0.0223],[0.013,0.0278,-0.0487,-0.0326,0.1072],[0.3221,0.8241,-1.5693,0.5034,1.3541]],"g":[1.6953,1.7812,1.6641,1.7031,1.5703],"b":[-0.4453,-0.1069,-0.6094,-0.3047,-0.9414],"G":[[-0.2096,0.6441,0.0072],[1.0444,-0.5533,0.0256],[0.0027,0.0353,1.3541]],"W1":[[-0.02112,0.00952,-0.00198,-0.00163,-0.00732],[0.00705,0.00546,-0.00378,-0.00334,0.00096],[-0.00175,-0.00313,-0.01575,0.00212,0.00781]],"b1":[0.0005,-0.0186,0.0036,-0.004,-0.0065],"Z":[[-0.0453,0.1115,-0.2321,0.1351,-0.4243],[-0.5161,-0.9263,-0.0773,0.0649,-0.3272],[-0.0042,0.5175,-1.3554,-0.3263,0.2512]],"A":[[-0.0219,0.0607,-0.0948,0.0748,-0.1424],[-0.1563,-0.1641,-0.0363,0.0341,-0.1216],[-0.0021,0.361,-0.1188,-0.1214,0.1505]],"z12":[-0.045,0.112,-0.232,0.229,-0.346,-0.606,-0.202,-0.088,0.164,-0.671,0.568,0.241,-0.725,0.107],"W2":[[-0.00325,-0.00854,-0.00854,-0.01208,0.00015],[-0.00068,0.00208,-0.00011,0.01282,0.0152],[-0.03809,-0.01672,-0.00482,-0.01025,-0.00042],[0.02722,-0.013,-0.01477,-0.01172,0.00218],[-0.04858,0.01483,0.02063,-0.00349,0.00211]],"b2":[-0.2734,0.0068,0.0483,-0.0334,0.0216],"O":[[-2.3461,0.1018,0.0506,-0.372,0.0703],[-1.9277,0.0523,0.2257,-0.0246,-0.0012],[-2.5864,0.1248,0.2881,-0.2881,0.2936]]};
+const erf10 = x => {                              // Abramowitz–Stegun 7.1.26, error below 2e-7
+  const s = x < 0 ? -1 : 1, a = Math.abs(x), k = 1 / (1 + .3275911 * a);
+  return s * (1 - ((((1.061405429 * k - 1.453152027) * k + 1.421413741) * k - .284496736) * k + .254829592) * k * Math.exp(-a * a));
+};
+const geluE = x => .5 * x * (1 + erf10(x / Math.SQRT2));        // the exact GELU, which the merger uses
+const mI = p => MRG.pt.indexOf(p), gI = g => MRG.gr.indexOf(g);
+const mH = (p, oi) => MRG.H[mI(p)][oi], mN = (p, oi) => MRG.Hn[mI(p)][oi];
+const gOf = (r, c) => Math.floor(r / 2) * 14 + Math.floor(c / 2);           // the group (image token) of a patch
+const pOf10 = (r, c) => gOf(r, c) * 4 + (r % 2) * 2 + c % 2;               // the patch's place in the model's list
+const SEG = [C.blue, C.green, C.yel, C.r];                                  // the 4 patches of a group
+const P1 = (g, o) => MRG.Z[gI(g)][o] - MRG.b1[o], P2 = (g, o) => MRG.O[gI(g)][o] - MRG.b2[o];
+function brk(x, y, w, h, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = C.ink; ctx.lineWidth = 1.6; ctx.beginPath();
+  ctx.moveTo(x + 2, y - 3); ctx.lineTo(x - 4, y - 3); ctx.lineTo(x - 4, y + h + 3); ctx.lineTo(x + 2, y + h + 3);
+  ctx.moveTo(x + w - 2, y - 3); ctx.lineTo(x + w + 4, y - 3); ctx.lineTo(x + w + 4, y + h + 3); ctx.lineTo(x + w - 2, y + h + 3); ctx.stroke();
+  ctx.restore();
+}
+function arrow10(x1, x2, y, a, alpha = 1) {      // a horizontal arrow that grows from x1 to x2
+  if (a <= 0 || alpha <= 0) return;
+  const xe = lerp(x1, x2, a);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = C.ink; ctx.fillStyle = C.ink; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(xe, y); ctx.stroke();
+  if (a > .95) { ctx.beginPath(); ctx.moveTo(xe + 8, y); ctx.lineTo(xe - 4, y - 7); ctx.lineTo(xe - 4, y + 7); ctx.closePath(); ctx.fill(); }
+  ctx.restore();
+}
+const rowLab10 = (s, x, y, a, col = C.mute, fz = 14) => {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.font = font(fz); ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillStyle = col; ctx.fillText(s, x, y); ctx.restore();
+};
+// the photo with its 28 × 28 patch grid and, optionally, the 14 × 14 group grid
+function img10(x, y, s, a, ga = 0) {
+  if (a <= 0) return;
+  const ps = s / L.N;
+  ctx.save(); ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true; ctx.drawImage(src, x, y, s, s);
+  ctx.strokeStyle = 'rgba(236,233,225,.35)'; ctx.lineWidth = .6; ctx.beginPath();
+  for (let i = 0; i <= L.N; i++) { ctx.moveTo(x + i * ps, y); ctx.lineTo(x + i * ps, y + s); ctx.moveTo(x, y + i * ps); ctx.lineTo(x + s, y + i * ps); }
+  ctx.stroke();
+  if (ga > 0) {
+    ctx.globalAlpha = a * ga; ctx.strokeStyle = C.yel; ctx.lineWidth = 1.2; ctx.beginPath();
+    for (let i = 0; i <= 14; i++) { ctx.moveTo(x + i * 2 * ps, y); ctx.lineTo(x + i * 2 * ps, y + s); ctx.moveTo(x, y + i * 2 * ps); ctx.lineTo(x + s, y + i * 2 * ps); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function render10(t, fs) {
+  const cap = (s, a0, a1) => { const a = sm(ph(t, a0, a0 + .4)) * (1 - sm(ph(t, a1 - .4, a1))); if (a > 0) text(s, L.cx, 745, fs * .75, a, true); };
+  if (t < 12.4) render10a(t, cap);
+  else if (t < 21.4) render10b(t, cap);
+  else if (t < 31.0) render10c(t, cap);
+  else if (t < T10.it) render10d(t, fs, cap);
+  else render10e(t, cap);
+}
+
+// scene 1: the tokens after 12 blocks, then the merger's LayerNorm on every patch
+function render10a(t, cap) {
+  const inA = sm(ph(t, 0, 1.0)), outA = 1 - sm(ph(t, 4.4, 5.0));
+  if (outA > 0) imgToMat(inA * outA, mH, C.ink, [['H  (784, 768)', C.ink], [': after all 12 blocks', C.mute]]);
+  const x0 = 150, y0 = 110, cw = 74, ch = 34, R = [0, 1, 2, 3, -1, 783], K = [0, 1, 2, -1, 3, 4];
+  const mA = sm(ph(t, 4.8, 5.6)) * (1 - sm(ph(t, 11.8, 12.4)));
+  if (mA > 0) {
+    ['1', '2', '3', '⋯', '767', '768'].forEach((h, i) => label(h, x0 + (i + .5) * cw, y0 - 14, 12, C.mute, mA));
+    label('σ', 640, y0 - 14, 15, C.yel, mA); label('max |x|', 728, y0 - 14, 13, C.mute, mA);
+    brk(x0, y0, K.length * cw, R.length * ch, mA);
+    const ord = [0, 1, 2, 3, 783], s0 = p => 7.4 + ord.indexOf(p) * .8;
+    R.forEach((p, ri) => {
+      const Y = y0 + (ri + .5) * ch;
+      rowLab10(p < 0 ? '⋮' : `patch ${p}`, x0 - 12, Y, mA);
+      if (p < 0) { K.forEach((k, ci) => label(k < 0 ? '⋱' : '⋮', x0 + (ci + .5) * cw, Y, 15, C.mute, mA)); label('⋮', 640, Y, 15, C.mute, mA); return; }
+      const m = sm(ph(t, s0(p), s0(p) + .6)), on = t >= s0(p) - .2 && t < s0(p) + .8;
+      if (on) { ctx.save(); ctx.globalAlpha = mA; ctx.strokeStyle = C.yel; ctx.lineWidth = 2; ctx.strokeRect(x0, Y - ch / 2, K.length * cw, ch); ctx.restore(); }
+      K.forEach((k, ci) => {
+        const X = x0 + (ci + .5) * cw;
+        if (k < 0) { label('⋯', X, Y, 15, C.mute, mA); return; }
+        if (m < 1) label(f3(mH(p, k)), X, Y, 15, C.ink, mA * (1 - m));
+        if (m > 0) label(f3(mN(p, k)), X, Y, 15, C.blue, mA * m);
+      });
+      const sA = sm(ph(t, 5.6 + ri * .15, 6.0 + ri * .15)) * mA;
+      label(f2(MRG.sg[mI(p)]), 640, Y, 15, C.yel, sA);
+      label(MRG.mx[mI(p)].toFixed(1), 728, Y, 14, C.mute, sA);
+      if (p === 3 && t > 5.6 && t < 7.4) { ctx.save(); ctx.globalAlpha = sA; ctx.strokeStyle = C.yel; ctx.lineWidth = 2; ctx.strokeRect(604, Y - ch / 2 + 2, 166, ch - 4); ctx.restore(); }
+    });
+    // γ and β of the merger's own LayerNorm
+    const gA = sm(ph(t, 6.6, 7.2)) * mA, yG = 410;
+    [['γ', MRG.g], ['β', MRG.b]].forEach(([n, v], i) => {
+      label(n, x0 - 20, yG + i * ch, 17, C.yel, gA);
+      K.forEach((k, ci) => label(k < 0 ? '⋯' : f4(v[k]), x0 + (ci + .5) * cw, yG + i * ch, 14, k < 0 ? C.mute : C.yel, gA));
+    });
+    label('the merger’s own LayerNorm: γ and β, 768 numbers each', x0 + 3 * cw, yG + 2 * ch + 6, 14, C.mute, gA);
+    const fA = sm(ph(t, 11.0, 11.4)) * mA;
+    text([['(784, 768)', C.yel], [': every patch normalized, then × γ + β', C.mute]], x0 + 3 * cw, y0 + R.length * ch + 22, 15, fA);
+    // the rule, once, under the matrix
+    const eA = sm(ph(t, 7.4, 7.9)) * mA;
+    text([['y = (x − μ) / σ × ', C.ink], ['γ', C.yel], [' + ', C.ink], ['β', C.yel], ['   for each patch, over its 768 numbers', C.mute]], L.cx, 540, 16, eA);
+  }
+  cap('after all 12 blocks: still 784 tokens of 768 numbers each', .4, 2.6);
+  cap('the merger now turns them into tokens for the language model', 2.6, 4.6);
+  cap([['the blocks left some tokens with big numbers: patch 3 has σ = ', C.ink], [f2(MRG.sg[mI(3)]), C.yel]], 4.8, 7.4);
+  cap([['so first, a LayerNorm on each patch, with the merger’s own ', C.ink], ['γ', C.yel], [' and ', C.ink], ['β', C.yel]], 7.4, 10.8);
+  cap('every patch is back on the same scale', 10.8, 12.4);
+}
+
+// scene 2: the patches were listed in 2 × 2 blocks; 14 × 14 = 196 groups
+function render10b(t, cap) {
+  const S = 448, left = L.cx - 224, top = 140;
+  const ap = sm(ph(t, 12.4, 13.2)), fade = 1 - sm(ph(t, 20.8, 21.4));
+  const ez = sm(ph(t, 14.4, 15.6)) * (1 - sm(ph(t, 18.6, 19.6))), s = Math.exp(Math.log(4.5) * ez);
+  const pcx = left + 64, pcy = top + 64, ax = lerp(pcx, L.cx, ez), ay = lerp(pcy, L.cy, ez);
+  const scr = (wx, wy) => [ax + (wx - pcx) * s, ay + (wy - pcy) * s];
+  ctx.save(); ctx.globalAlpha = ap * fade;
+  ctx.translate(ax, ay); ctx.scale(s, s); ctx.translate(-pcx, -pcy);
+  ctx.imageSmoothingEnabled = s < 1.5; ctx.drawImage(src, left, top, S, S);
+  ctx.strokeStyle = 'rgba(236,233,225,.45)'; ctx.lineWidth = .8 / s; ctx.beginPath();
+  for (let i = 0; i <= L.N; i++) { ctx.moveTo(left + i * 16, top); ctx.lineTo(left + i * 16, top + S); ctx.moveTo(left, top + i * 16); ctx.lineTo(left + S, top + i * 16); }
+  ctx.stroke();
+  ctx.strokeStyle = C.yel; ctx.lineWidth = 2.2 / s;            // the 2 × 2 group lines, swept in
+  for (let i = 0; i <= 14; i++) {
+    const v = sm(ph(t, 13.2 + i * .04, 13.6 + i * .04)), h = sm(ph(t, 13.8 + i * .04, 14.2 + i * .04));
+    ctx.beginPath();
+    if (v > 0) { ctx.moveTo(left + i * 32, top); ctx.lineTo(left + i * 32, top + S * v); }
+    if (h > 0) { ctx.moveTo(left, top + i * 32); ctx.lineTo(left + S * h, top + i * 32); }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // zoomed in: each patch's place in the list, 0, 1, 2, 3 slowly, then the rest
+  const nA = sm(ph(t, 15.4, 15.8)) * (1 - sm(ph(t, 18.4, 18.8))) * fade;
+  const hiG = t >= 15.5 && t < 17.3 ? 0 : t >= 17.3 && t < 17.9 ? 1 : -1;
+  if (hiG >= 0 && nA > 0) {
+    const [X, Y] = scr(left + (hiG % 14) * 32, top + Math.floor(hiG / 14) * 32);
+    ctx.save(); ctx.globalAlpha = nA; ctx.fillStyle = 'rgba(244,211,94,.16)'; ctx.fillRect(X, Y, 32 * s, 32 * s);
+    ctx.strokeStyle = C.yel; ctx.lineWidth = 4; ctx.strokeRect(X, Y, 32 * s, 32 * s); ctx.restore();
+  }
+  if (nA > 0) {
+    const at = i => i < 4 ? 15.6 + i * .4 : i < 8 ? 17.4 + (i - 4) * .1 : 17.8 + (i - 8) * .0025;
+    ctx.save(); ctx.font = font(24); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) {
+      const i = pOf10(r, c), a = sm(ph(t, at(i), at(i) + .3)) * nA;
+      if (a <= 0) continue;
+      const [X, Y] = scr(left + c * 16 + 8, top + r * 16 + 8);
+      if (X < -40 || X > L.W + 40 || Y < -40 || Y > L.H + 40) continue;
+      ctx.globalAlpha = a; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(i, X, Y);
+      ctx.fillStyle = i < 8 ? C.yel : C.ink; ctx.fillText(i, X, Y);
+    }
+    ctx.restore();
+  }
+  // zoomed out: the group numbers, 0 to 195
+  if (ez < .05) {
+    ctx.save(); ctx.font = font(10); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (let g = 0; g < 196; g++) {
+      const a = sm(ph(t, 19.6 + g * .004, 19.9 + g * .004)) * fade;
+      if (a <= 0) continue;
+      const X = left + (g % 14) * 32 + 16, Y = top + Math.floor(g / 14) * 32 + 16;
+      ctx.globalAlpha = a; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(g, X, Y); ctx.fillStyle = C.ink; ctx.fillText(g, X, Y);
+    }
+    ctx.restore();
+    label('14 × 14 = 196 groups, one per 32 × 32 pixel square', L.cx, top + S + 30, 16, C.ink, sm(ph(t, 20.0, 20.4)) * fade);
+  }
+  cap('from the very start, the patches were listed in 2 × 2 blocks', 12.6, 15.4);
+  cap([['patches ', C.ink], ['0, 1, 2, 3', C.yel], [' are the first 2 × 2 square', C.ink]], 15.4, 17.4);
+  cap([['4, 5, 6, 7', C.yel], [' the next one: every 4 neighbours sit side by side in the list', C.ink]], 17.4, 19.6);
+  cap([['28 × 28 patches  →  14 × 14 = ', C.ink], ['196', C.yel], [' groups of 4', C.ink]], 19.6, 21.4);
+}
+
+// scene 3: glue the 4 patches of each group side by side, (784, 768) → (196, 3072)
+function render10c(t, cap) {
+  const A0 = sm(ph(t, 21.4, 22.2)) * (1 - sm(ph(t, 30.4, 31.0))), fade = 1 - sm(ph(t, 30.4, 31.0));
+  const is = 200, ix = 40, iy = 40, ps = is / L.N;
+  img10(ix, iy, is, A0, .5);
+  const outline = (g, a) => {
+    if (a <= 0) return;
+    ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = C.yel; ctx.lineWidth = 2.5;
+    ctx.strokeRect(ix + (g % 14) * 2 * ps, iy + Math.floor(g / 14) * 2 * ps, 2 * ps, 2 * ps); ctx.restore();
+  };
+  outline(0, A0 * (1 - sm(ph(t, 26.6, 27.0)))); outline(1, sm(ph(t, 26.8, 27.2)) * (1 - sm(ph(t, 28.0, 28.4))) * fade); outline(195, sm(ph(t, 28.4, 28.8)) * fade);
+  const SW = 160, SH = 30, GX = 110, GY = k => 290 + k * 46;
+  const strip = (p, x, y, col, a) => {
+    if (a <= 0) return;
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(10,11,14,.92)'; ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.rect(x, y, SW, SH); ctx.fill(); ctx.stroke(); ctx.restore();
+    text([[f2(mN(p, 0)), C.ink], [', ', C.mute], [f2(mN(p, 1)), C.ink], [', …, ', C.mute], [f2(mN(p, 4)), C.ink]], x + SW / 2, y + SH / 2, 13, a);
+  };
+  // group 0: patches 0–3 fly into one row, and their pixels into one 32 × 32 square
+  for (let i = 0; i < 4; i++) {
+    const s0 = 22.6 + i * .9, m = sm(ph(t, s0, s0 + .8));
+    strip(i, lerp(320, GX + i * SW, m), lerp(52 + i * 44, GY(0), m), SEG[i], A0);
+    label(`patch ${i}`, lerp(282, GX + (i + .5) * SW, m), lerp(52 + i * 44 + SH / 2, GY(0) - 34, m), 13, SEG[i], A0);
+    const [pr, pc] = patchRC(i), tw = lerp(ps, 56, m);
+    const tx = lerp(ix + pc * ps, 560 + pc * 58, m), ty = lerp(iy + pr * ps, 60 + pr * 58, m);
+    if (m > 0 && A0 > 0) {
+      ctx.save(); ctx.globalAlpha = A0; ctx.imageSmoothingEnabled = false; ctx.drawImage(src, pc * 16, pr * 16, 16, 16, tx, ty, tw, tw);
+      ctx.strokeStyle = SEG[i]; ctx.lineWidth = 2; ctx.strokeRect(tx, ty, tw, tw); ctx.restore();
+    }
+  }
+  const rA = sm(ph(t, 26.0, 26.6)) * fade;
+  for (let i = 0; i < 4; i++) label(`${i * 768 + 1} … ${(i + 1) * 768}`, GX + (i + .5) * SW, GY(0) - 14, 12, C.mute, rA);
+  label('the pixels of 1 image token: 32 × 32', 618, 196, 13, C.mute, rA);
+  rowLab10('group 0', GX - 10, GY(0) + SH / 2, rA);
+  // the other groups, quickly: patches 4–7, …, 780–783
+  const grow = (k, g, pts, t0) => {
+    pts.forEach((p, i) => strip(p, GX + i * SW, GY(k), SEG[i], sm(ph(t, t0 + i * .2, t0 + i * .2 + .3)) * fade));
+    rowLab10(`group ${g}`, GX - 10, GY(k) + SH / 2, sm(ph(t, t0, t0 + .3)) * fade);
+  };
+  grow(1, 1, [4, 5, 6, 7], 26.9);
+  const dA = sm(ph(t, 28.0, 28.4)) * fade;
+  rowLab10('⋮', GX - 30, GY(2) + SH / 2, dA);
+  for (let i = 0; i < 4; i++) label('⋮', GX + (i + .5) * SW, GY(2) + SH / 2, 15, C.mute, dA);
+  grow(3, 195, [780, 781, 782, 783], 28.4);
+  const shA = sm(ph(t, 29.2, 29.8)) * fade;
+  brk(GX, GY(0) - 2, 4 * SW, GY(3) + SH - GY(0) + 4, shA);
+  label('G  (196, 3072)', GX + 2 * SW, GY(3) + SH + 24, 15, C.ink, shA);
+  text([['(784, 768)', C.ink], ['   →   ', C.mute], ['(196, 3072)', C.yel]], L.cx, 560, 20, shA);
+  label('no number changes: every 4 rows of 768 become 1 row of 3072', L.cx, 592, 14, C.mute, shA);
+  cap('take the 4 patches of the first square, after LayerNorm', 21.6, 22.6);
+  cap([['glue them side by side: 4 × 768 = ', C.ink], ['3072', C.yel], [' numbers in one row', C.ink]], 22.6, 26.4);
+  cap('the same for every square: patches 4–7, …, 780–783', 26.4, 29.2);
+  cap('only a regrouping so far; the next step mixes the 4 patches', 29.2, 31.0);
+}
+
+// one "X × W + b" scene from T0: X, W and X·W in a band, then + b, then the result below
+function mm10(t, T0, fs, D, live, from) {
+  const cw = 52, ch = 26, fz = 13, xX = 30, xW = 278, xR = 526, yM = 120, yB = 280, yE = 330;
+  const fly = sm(ph(t, T0, T0 + .8)), aX = (from ? 1 : fly) * live, aW = sm(ph(t, T0 + .4, T0 + 1.0)) * live, aR = sm(ph(t, T0 + 1.2, T0 + 1.6)) * live;
+  const order = [[0, 0], [0, 1], [0, 3], [1, 0], [1, 1], [1, 3], [3, 0], [3, 1], [3, 3]];
+  const rev = k => k === 0 ? T0 + 2.0 : k === 1 ? T0 + 3.4 : T0 + 3.8 + (k - 2) * .25;
+  const shown = (ri, ci) => { const k = order.findIndex(([a, b]) => a === ri && b === ci); return k >= 0 && t >= rev(k); };
+  let hi = null;
+  order.forEach(([ri, ci], k) => { if (t >= rev(k) - (k < 2 ? 1.0 : .25) && t < rev(k) + (k < 2 ? .4 : 0)) hi = [ri, ci]; });
+  const xx = from ? lerp(from[0], xX, fly) : xX, xy = from ? lerp(from[1], yM, fly) : yM;
+  mgrid(xx, xy, D.xRows, D.xCols, cw, ch, D.xv, aX, fz);
+  D.xHd.forEach((s, i) => label(s, xx + (i + .5) * cw, xy - 12, 11, C.mute, aX));
+  label(D.xName, xx + 104, xy + 4 * ch + 20, 15, D.xCol, aX);
+  label('×', xW - 20, yM + 2 * ch, fs, C.ink, aW);
+  mgrid(xW, yM, D.wRows, D.wCols, cw, ch, D.wv, aW, fz - 1);
+  D.wHd.forEach((s, i) => label(s, xW + (i + .5) * cw, yM - 12, 11, C.mute, aW));
+  label(D.wName, xW + 104, yM + 4 * ch + 20, 15, C.yel, aW);
+  label('=', xR - 20, yM + 2 * ch, fs, C.ink, aR);
+  const dotA = sm(ph(t, T0 + 5.4, T0 + 5.8));
+  mgrid(xR, yM, D.xRows, D.wCols, cw, ch, (r, c) => shown(D.xRows.indexOf(r), D.wCols.indexOf(c)) ? [f3(D.pv(r, c)), C.ink] : null, aR, fz, dotA);
+  D.wHd.forEach((s, i) => label(s, xR + (i + .5) * cw, yM - 12, 11, C.mute, aR));
+  label(D.pName, xR + 104, yM + 4 * ch + 20, 15, C.ink, dotA * live);
+  if (hi) {
+    const [ri, ci] = hi;
+    ctx.save(); ctx.strokeStyle = C.yel; ctx.lineWidth = 2; ctx.globalAlpha = live;
+    ctx.strokeRect(xX - 2, yM + ri * ch, 4 * cw + 4, ch); ctx.strokeRect(xW + ci * cw, yM - 2, cw, 4 * ch + 4); ctx.strokeRect(xR + ci * cw, yM + ri * ch, cw, ch);
+    ctx.restore();
+  }
+  // + b, then each X·W row and a copy of b drop together into the result
+  const bA = sm(ph(t, T0 + 5.6, T0 + 6.0)) * live;
+  label(D.bName, xR - 28, yB + ch / 2, 17, C.yel, bA);
+  mgrid(xR, yB, [0], D.wCols, cw, ch, (_, c) => [f4(D.bv(c)), C.yel], bA, fz - 1);
+  const eA = sm(ph(t, T0 + 6.0, T0 + 6.4)) * D.keepRes;
+  const rowT = ri => T0 + 6.1 + [0, .3, 0, .6][ri];   // last row lands at T0 + 7.1
+  label('=', xR - 20, yE + 2 * ch, fs, C.ink, eA * live);
+  mgrid(xR, yE, D.xRows, D.wCols, cw, ch, (r, c) => t >= rowT(D.xRows.indexOf(r)) + .4 ? [f3(D.rv(r, c)), C.blue] : null, eA, fz, sm(ph(t, T0 + 6.7, T0 + 7.0)));
+  label(D.rName, xR + 104, yE + 4 * ch + 20, 15, C.blue, sm(ph(t, T0 + 6.6, T0 + 7.0)) * live);
+  [0, 1, 3].forEach(ri => {
+    const m = sm(ph(t, rowT(ri), rowT(ri) + .4)); if (m <= 0 || m >= 1) return;
+    ctx.save(); ctx.globalAlpha = live; ctx.font = font(fz); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    D.wCols.forEach((c, ci) => {
+      if (c < 0) return;
+      const X = xR + (ci + .5) * cw, Y = yE + (ri + .5) * ch;
+      ctx.fillStyle = C.ink; ctx.fillText(f3(D.pv(D.xRows[ri], c)), X, lerp(yM + (ri + .5) * ch, Y, m) - 6 * (1 - m));
+      ctx.fillStyle = C.yel; ctx.fillText(f4(D.bv(c)), X, lerp(yB + ch / 2, Y, m) + 6 * (1 - m));
+    });
+    ctx.restore();
+  });
+}
+
+// scenes 4–6: × W₁ + b₁ (3072 → 3072), GELU, × W₂ + b₂ (3072 → 1024), with the merger's real weights
+const T10 = {w1: 31.0, gl: 38.6, w2: 44.6, it: 52.2, end: 63};
+function render10d(t, fs, cap) {
+  const GR = [0, 1, -1, 195], J = [0, 1, -1, 2], O5 = [0, 1, -1, 4];
+  const H3072 = ['1', '2', '⋯', '3072'], H1024 = ['1', '2', '⋯', '1024'];
+  const Zv = (g, o) => MRG.Z[gI(g)][o], Av = (g, o) => MRG.A[gI(g)][o];
+  const W1 = T10.w1, G0 = T10.gl, W2 = T10.w2, AN = 'A = GELU(Z)  (196, 3072)';
+  // × W₁ + b₁; its result Z stays put and the GELU scene takes it over
+  if (t < G0) mm10(t, W1, fs, {
+    xRows: GR, xCols: J, xHd: H3072, xName: 'G  (196, 3072)', xCol: C.ink, xv: (g, j) => [f3(MRG.G[gI(g)][j]), C.ink],
+    wRows: J, wCols: O5, wHd: H3072, wName: 'W₁  (3072, 3072)', wv: (j, o) => [f4(MRG.W1[j][o]), C.ink],
+    pv: P1, pName: 'G·W₁', bName: '+ b₁', bv: o => MRG.b1[o], rv: Zv, rName: 'Z = G·W₁ + b₁  (196, 3072)', keepRes: 1
+  }, 1 - sm(ph(t, W1 + 7.2, G0)));
+  // GELU: Z moves to the left, A fills on the right, 14 real numbers of group 0 slide onto the curve
+  if (t >= G0 && t < W2 + .2) {
+    const cw = 52, ch = 26, fz = 13, mv = sm(ph(t, G0, G0 + .8)), out = 1 - sm(ph(t, W2 - .4, W2 + .2));
+    const zx = lerp(526, 30, mv), zy = lerp(330, 130, mv), ax = 526, ay = 130;
+    mgrid(zx, zy, GR, O5, cw, ch, (g, o) => [f3(Zv(g, o)), C.blue], out, fz);
+    H3072.forEach((s, i) => label(s, zx + (i + .5) * cw, zy - 12, 11, C.mute, out));
+    label('Z  (196, 3072)', zx + 104, zy + 4 * ch + 20, 15, C.blue, sm(ph(t, G0 + .4, G0 + .8)) * out);
+    const fA = sm(ph(t, G0 + .6, G0 + 1.2));
+    arrow10(260, 500, ay + 2 * ch, fA, out);
+    label('GELU', 380, ay + 2 * ch - 18, 16, C.yel, fA * out);
+    label('on every number', 380, ay + 2 * ch + 20, 13, C.mute, fA * out);
+    const cells = [[0, 0], [0, 1], [0, 4], [1, 0], [1, 1], [1, 4], [195, 0], [195, 1], [195, 4]];
+    const cT = k => k === 0 ? G0 + 2.4 : G0 + 3.4 + (k - 1) * .15;
+    const done = (g, o) => { const k = cells.findIndex(([a, b]) => a === g && b === o); return k >= 0 && t >= cT(k); };
+    if (t < W2) {
+      const nA = sm(ph(t, G0 + 4.4, G0 + 4.8));
+      mgrid(ax, ay, GR, O5, cw, ch, (g, o) => done(g, o) ? [f3(Av(g, o)), C.yel] : null, fA, fz, nA);
+      H3072.forEach((s, i) => label(s, ax + (i + .5) * cw, ay - 12, 11, C.mute, fA));
+      label(AN, ax + 104, ay + 4 * ch + 20, 15, C.yel, nA);
+    }
+    if (t >= G0 + 2.0 && t < G0 + 3.4) {
+      ctx.save(); ctx.strokeStyle = C.yel; ctx.lineWidth = 2; ctx.strokeRect(zx, zy, cw, ch); ctx.strokeRect(ax, ay, cw, ch); ctx.restore();
+    }
+    const gA = sm(ph(t, G0 + .8, G0 + 1.6)) * out, cx = 400, cy = 560, sx = 110, sy = 110;
+    if (gA > 0) {
+      ctx.save(); ctx.globalAlpha = gA; ctx.strokeStyle = 'rgba(164,168,177,.6)'; ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(cx - 190, cy); ctx.lineTo(cx + 190, cy); ctx.moveTo(cx, cy - 170); ctx.lineTo(cx, cy + 40); ctx.stroke();
+      ctx.beginPath(); [-1, 1].forEach(v => { ctx.moveTo(cx + v * sx, cy - 4); ctx.lineTo(cx + v * sx, cy + 4); }); ctx.moveTo(cx - 4, cy - sy); ctx.lineTo(cx + 4, cy - sy); ctx.stroke();
+      ctx.font = font(12); ctx.fillStyle = C.mute; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('−1', cx - sx, cy + 34); ctx.fillText('1', cx + sx, cy + 34); ctx.fillText('1', cx - 14, cy - sy);
+      const dr = sm(ph(t, G0 + .8, G0 + 1.8));
+      ctx.strokeStyle = C.yel; ctx.lineWidth = 2.2; ctx.beginPath();
+      for (let x = -1.7; x <= -1.7 + 3.4 * dr + 1e-9; x += .02) { const X = cx + x * sx, Y = cy - geluE(x) * sy; x === -1.7 ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); }
+      ctx.stroke();
+      MRG.z12.forEach((z, k) => {
+        const s0 = G0 + 1.8 + k * .12, a = sm(ph(t, s0, s0 + .3)), up = sm(ph(t, s0 + .3, s0 + .8));
+        if (a <= 0) return;
+        ctx.globalAlpha = gA * a; ctx.fillStyle = up >= 1 ? C.yel : C.ink;
+        ctx.beginPath(); ctx.arc(cx + z * sx, cy - lerp(0, geluE(z), up) * sy, k === 0 ? 5 : 3.5, 0, 7); ctx.fill();
+      });
+      ctx.restore();
+      label('GELU(x)', cx + 150, cy - 140, 14, C.yel, gA);
+      label('x', cx + 202, cy, 14, C.mute, gA);
+      label('dots: 14 real numbers of group 0', cx, cy + 66, 13, C.mute, sm(ph(t, G0 + 2.2, G0 + 2.6)) * out);
+    }
+  }
+  // × W₂ + b₂: A slides from the right to the left of the band
+  if (t >= W2) mm10(t, W2, fs, {
+    xRows: GR, xCols: O5, xHd: H3072, xName: AN, xCol: C.yel, xv: (g, o) => [f3(Av(g, o)), C.yel],
+    wRows: O5, wCols: O5, wHd: H1024, wName: 'W₂  (3072, 1024)', wv: (j, o) => [f4(MRG.W2[j][o]), C.ink],
+    pv: P2, pName: 'A·W₂', bName: '+ b₂', bv: o => MRG.b2[o], rv: (g, o) => MRG.O[gI(g)][o], rName: 'A·W₂ + b₂  (196, 1024)', keepRes: 1 - sm(ph(t, W2 + 7.2, T10.it))
+  }, 1 - sm(ph(t, W2 + 7.2, T10.it)), [526, 130]);
+  const z0 = MRG.Z[0][0], a0 = MRG.A[0][0], o0 = MRG.O[0][0];
+  cap([['multiply by ', C.ink], ['W₁', C.yel], [': the merger’s first real weight matrix, 3072 × 3072', C.ink]], W1, W1 + 2.0);
+  cap([['row of group 0 · column 1 of W₁  =  sum of 3072 products  =  ', C.ink], [f4(P1(0, 0)), C.yel]], W1 + 2.0, W1 + 3.4);
+  cap('every number now looks at all 4 patches of its group at once', W1 + 3.4, W1 + 5.6);
+  cap([[f4(P1(0, 0)), C.ink], ['  +  (', C.ink], [f4(MRG.b1[0]), C.yel], [')  =  ', C.ink], [f4(z0), C.blue]], W1 + 5.6, G0);
+  cap('then GELU, on each of the 3072 numbers of every group', G0, G0 + 1.8);
+  cap([['GELU(', C.ink], [f4(z0), C.blue], [')  =  ', C.ink], [f4(a0), C.yel], ['   (negative numbers shrink towards 0)', C.mute]], G0 + 1.8, G0 + 4.2);
+  cap('the exact GELU this time: 0.5 · x · (1 + erf(x / √2))', G0 + 4.2, W2);
+  cap([['multiply by ', C.ink], ['W₂', C.yel], [' (3072 × 1024): 3072 numbers in, 1024 out', C.ink]], W2, W2 + 2.0);
+  cap([['row of group 0 · column 1 of W₂  =  ', C.ink], [f4(P2(0, 0)), C.yel]], W2 + 2.0, W2 + 3.4);
+  cap('every group row × every column of W₂  →  (196, 1024)', W2 + 3.4, W2 + 5.6);
+  cap([[f4(P2(0, 0)), C.ink], ['  +  (', C.ink], [f4(MRG.b2[0]), C.yel], [')  =  ', C.ink], [f4(o0), C.blue]], W2 + 5.6, T10.it);
+}
+
+// scene 7: the image → 196 image tokens of 1024 numbers, and where they go in the prompt
+function render10e(t, cap) {
+  const E0 = T10.it, ap = sm(ph(t, E0, E0 + .8)), arA = sm(ph(t, E0 + .6, E0 + 1.2)), mA = sm(ph(t, E0 + .8, E0 + 1.6));
+  const is = 200, ix = 40, iy = 90;
+  img10(ix, iy, is, ap, .9);
+  label('448 × 448 image, 196 groups', ix + is / 2, iy + is + 20, 14, C.mute, ap);
+  arrow10(ix + is + 12, ix + is + 48, iy + is / 2, arA);
+  const ecw = 82, ech = 34, ex = 400, ey = iy + is / 2 - 2 * ech, R = [0, 1, -1, 195], K = [0, 1, -1, 4];
+  mgrid(ex, ey, R, K, ecw, ech, (g, o) => [f3(MRG.O[gI(g)][o]), C.blue], mA, 16);
+  ['1', '2', '⋯', '1024'].forEach((s, i) => label(s, ex + (i + .5) * ecw, ey - 16, 13, C.mute, mA));
+  R.forEach((g, i) => rowLab10(g < 0 ? '⋮' : `token ${g}`, ex - 12, ey + (i + .5) * ech, mA));
+  text([['(196, 1024)', C.yel], [': one image token per 2 × 2 group', C.mute]], ex + 2 * ecw, ey + 4 * ech + 24, 15, mA);
+  // the prompt the language model reads: the 196 image tokens sit between <|vision_start|> and <|vision_end|>
+  const items = ['<|vision_start|>', 0, 1, 2, '⋯', 195, '<|vision_end|>', 'Describe', 'this', 'photo', '.'];
+  ctx.save(); ctx.font = font(15);
+  const wOf = it => typeof it === 'number' ? 44 : ctx.measureText(it).width + (it === '⋯' ? 8 : 18);
+  const ws = items.map(wOf);
+  ctx.restore();
+  const gap = 7, total = ws.reduce((s, w) => s + w + gap, -gap), by = 520, bh = 44;
+  label('the prompt, as the language model reads it', L.cx, by - 26, 14, C.mute, sm(ph(t, E0 + 3.0, E0 + 3.4)));
+  let x = L.cx - total / 2;
+  items.forEach((it, i) => {
+    const w = ws[i], a = sm(ph(t, E0 + 3.2 + i * .22, E0 + 3.6 + i * .22));
+    if (a > 0) {
+      if (typeof it === 'number') {
+        ctx.save(); ctx.globalAlpha = a; ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(src, (it % 14) * 32, Math.floor(it / 14) * 32, 32, 32, x + 2, by + 2, w - 4, bh - 4);
+        ctx.strokeStyle = C.blue; ctx.lineWidth = 2; ctx.strokeRect(x, by, w, bh); ctx.restore();
+        label(`${it}`, x + w / 2, by + bh + 14, 12, C.blue, a);
+      } else if (it === '⋯') label('⋯', x + w / 2, by + bh / 2, 18, C.blue, a);
+      else {
+        const special = it.startsWith('<');
+        ctx.save(); ctx.globalAlpha = a; ctx.strokeStyle = special ? C.mute : 'rgba(236,233,225,.6)'; ctx.lineWidth = 1.2; ctx.setLineDash(special ? [4, 3] : []);
+        ctx.strokeRect(x, by, w, bh); ctx.restore();
+        label(it, x + w / 2, by + bh / 2, 15, special ? C.mute : C.ink, a);
+      }
+    }
+    x += w + gap;
+  });
+  const bA = sm(ph(t, E0 + 6.2, E0 + 6.8));
+  if (bA > 0) {
+    const x0 = L.cx - total / 2 + ws[0] + gap, x1 = x0 + ws.slice(1, 6).reduce((s, w) => s + w + gap, -gap);
+    ctx.save(); ctx.globalAlpha = bA; ctx.strokeStyle = C.blue; ctx.lineWidth = 1.5; ctx.beginPath();
+    ctx.moveTo(x0, by + bh + 28); ctx.lineTo(x0, by + bh + 34); ctx.lineTo(x1, by + bh + 34); ctx.lineTo(x1, by + bh + 28); ctx.stroke(); ctx.restore();
+    label('196 image tokens, 1024 numbers each, just like the word tokens', (x0 + x1) / 2, by + bh + 54, 14, C.blue, bA);
+  }
+  cap([['784 patches  →  ', C.ink], ['196 image tokens', C.blue], [' of 1024 numbers: the width of a text token', C.ink]], E0 + .2, E0 + 3.2);
+  cap('in the prompt, 196 placeholder tokens are swapped for these image tokens', E0 + 3.2, E0 + 7.4);
+  cap('from here on, the language model reads the photo like words', E0 + 7.4, T10.end + 1);
+}
+
 function render3(t, fs) {
   if (t >= CUBE.D0) { renderCube(t, fs); return; }
   if (t >= MUL.C0) { renderMul(t, fs); return; }
@@ -2147,6 +2587,8 @@ const p8 = player(document.getElementById('fig8'), 70,
   [['q and k', 0], ['Scores', 8.8], ['Softmax', 16.4], ['Other rows', 30.2], ['× v', 37.0], ['Every patch', 50.6], ['X + O', 57.2]], render8);
 const p9 = player(document.getElementById('fig9'), 38,
   [['LayerNorm', 0], ['Network', 3.2], ['W₁', 6.4], ['GELU', 10.6], ['W₂', 16.6], ['Add back', 20.0], ['Every token', 25.0]], render9);
+const p10 = player(document.getElementById('fig10'), T10.end,
+  [['After 12 blocks', 0], ['LayerNorm', 4.6], ['2 × 2 groups', 12.4], ['Glue 4 → 1', 21.4], ['× W₁ + b₁', T10.w1], ['GELU', T10.gl], ['× W₂ + b₂', T10.w2], ['Image tokens', T10.it]], render10);
 
 /* ---------- your own photo ---------- */
 fileIn.addEventListener('change', async () => {
@@ -2183,7 +2625,7 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reduce) { players.forEach(p => { p.t = p.T; p.setBtn(); p.sync(); }); }
 else {
   p1.play(false);                                // autoplay stays silent
-  [[p2, 'fig2'], [p3, 'fig3'], [p4, 'fig4'], [p5, 'fig5'], [p6, 'fig6'], [p7, 'fig7'], [p8, 'fig8'], [p9, 'fig9']].forEach(([p, id]) => {
+  [[p2, 'fig2'], [p3, 'fig3'], [p4, 'fig4'], [p5, 'fig5'], [p6, 'fig6'], [p7, 'fig7'], [p8, 'fig8'], [p9, 'fig9'], [p10, 'fig10']].forEach(([p, id]) => {
     const ob = new IntersectionObserver(es => { if (es[0].isIntersecting) { ob.disconnect(); if (p.t === 0) p.play(false); } }, {threshold: .5});
     ob.observe(document.getElementById(id));
   });
