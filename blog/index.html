@@ -74,12 +74,14 @@ figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-t
 #ov{position:fixed;inset:0;z-index:50;background:#000}
 #ov[hidden]{display:none}
 #ov iframe{width:100%;height:100%;border:0;display:block}
-.side3d{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 11px;background:rgba(0,0,0,.85);color:var(--ink);border:1px solid var(--ink);border-right:0;border-radius:4px 0 0 4px;font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;cursor:pointer;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+#ov iframe[hidden]{display:none}
+.tabs{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.side3d{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px 11px;background:rgba(0,0,0,.85);color:var(--ink);border:1px solid var(--ink);border-right:0;border-radius:4px 0 0 4px;font:500 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;cursor:pointer;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .side3d span{writing-mode:vertical-rl;transform:rotate(180deg)}
 .side3d svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
 .side3d:hover{background:var(--ink);color:var(--bg)}
 .side3d:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-@media(max-width:1000px){.side3d{top:auto;bottom:16px;right:16px;transform:none;flex-direction:row;gap:10px;padding:12px 14px;border-right:1px solid var(--ink);border-radius:3px}.side3d span{writing-mode:horizontal-tb;transform:none}}
+@media(max-width:1000px){.tabs{top:auto;bottom:16px;right:16px;transform:none}.side3d{flex-direction:row;gap:10px;padding:12px 14px;border-right:1px solid var(--ink);border-radius:3px}.side3d span{writing-mode:horizontal-tb;transform:none}}
 #ovClose{position:absolute;top:12px;right:14px;z-index:2;background:rgba(0,0,0,.6);border-color:var(--rule);color:var(--mute)}
 #ovClose:hover{color:var(--ink);border-color:var(--ink)}
 .calc{font:14.5px/1.75 var(--mono);color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px 18px;margin:0 0 20px;overflow-x:auto;white-space:pre}
@@ -369,8 +371,11 @@ softmax  = [7.39/11.11, 2.72/11.11, 1/11.11] = [0.67, 0.24, 0.09]</pre>
     <p>Next, the same block repeats 11 more times; then the 2 × 2 merger turns the 784 patches into 196 image tokens for the language model.</p>
   </div>
 </main>
+<div class="tabs">
 <button class="side3d" id="open3d" type="button" title="Open the 3D block explorer (about 145 KB, loads when you open it)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.5 7.25v9.5L12 21.5l-8.5-4.75v-9.5z M3.5 7.25 12 12l8.5-4.75 M12 12v9.5"/></svg><span>3D block explorer</span></button>
-<div id="ov" hidden><button class="btn" id="ovClose" type="button">Close</button><iframe id="ovFrame" title="3D attention explorer"></iframe></div>
+<button class="side3d" id="openPatch" type="button" title="Open the patch size explorer: what changes when the patches are bigger or smaller (about 160 KB, loads when you open it)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M4 9.33h16 M4 14.67h16 M9.33 4v16 M14.67 4v16"/></svg><span>Patch size explorer</span></button>
+</div>
+<div id="ov" hidden><button class="btn" id="ovClose" type="button">Close</button><iframe id="ovFrame" title="3D attention explorer"></iframe><iframe id="ovFrame2" title="Patch size explorer" hidden></iframe></div>
 
 <script>
 {
@@ -2157,13 +2162,17 @@ fileIn.addEventListener('change', async () => {
 });
 resetBtn.addEventListener('click', () => { loadPhoto(); resetBtn.hidden = true; note.textContent = NOTE; });
 
-/* ---------- the 3D attention explorer, in a full-screen overlay ---------- */
-const ov = document.getElementById('ov'), ovFrame = document.getElementById('ovFrame'), open3d = document.getElementById('open3d');
-const closeOv = () => { ov.hidden = true; document.body.style.overflow = ''; open3d.focus(); };
-open3d.addEventListener('click', () => {
-  if (!ovFrame.src) ovFrame.src = 'attention3d.html';
-  ov.hidden = false; document.body.style.overflow = 'hidden'; document.getElementById('ovClose').focus();
-});
+/* ---------- the explorers (3D block, patch size), in a full-screen overlay; each loads on first open ---------- */
+const ov = document.getElementById('ov'), open3d = document.getElementById('open3d');
+const EXPLORERS = [[open3d, document.getElementById('ovFrame'), 'attention3d.html'],
+                   [document.getElementById('openPatch'), document.getElementById('ovFrame2'), 'patch_explorer.html']];
+let ovOpener = open3d;
+const closeOv = () => { ov.hidden = true; document.body.style.overflow = ''; ovOpener.focus(); };
+EXPLORERS.forEach(([btn, frame, src]) => btn.addEventListener('click', () => {
+  if (!frame.src) frame.src = src;
+  EXPLORERS.forEach(([, f]) => { f.hidden = f !== frame; });
+  ovOpener = btn; ov.hidden = false; document.body.style.overflow = 'hidden'; document.getElementById('ovClose').focus();
+}));
 document.getElementById('ovClose').addEventListener('click', closeOv);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !ov.hidden) closeOv(); });
 
