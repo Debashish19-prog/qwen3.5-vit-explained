@@ -44,6 +44,7 @@ a{color:var(--ink)}
 .play,.open3d{background:var(--ink);color:var(--bg)}
 .play:hover,.open3d:hover{background:#d9d9d9}
 .play{flex:none;min-width:112px}
+.voice{flex:none;min-width:108px}
 .clock{flex:none;color:var(--mute);font:12px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
 input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:42px;background:transparent;cursor:pointer;--p:0%}
 input[type=range]::-webkit-slider-runnable-track{height:2px;background:linear-gradient(to right,var(--ink) var(--p),rgba(255,255,255,.18) var(--p))}
@@ -86,6 +87,7 @@ figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-t
 .col ul{margin:0 0 18px;padding-left:22px}
 .col li{margin:0 0 8px}
 .col li::marker{color:var(--mute)}
+@media(max-width:400px){.voice{min-width:42px;padding:0 12px}.voice span{display:none}}
 @media(max-width:600px){.ctl{flex-wrap:wrap}input[type=range]{flex-basis:100%;order:3}.clock{margin-left:auto}}
 </style>
 </head>
@@ -113,7 +115,7 @@ figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-t
     </div>
     <div class="steps"></div>
     <figcaption>
-      <span id="note">Press play, or drag the bar to move through the animation.</span>
+      <span id="note">Press play to hear the narration, or drag the bar to move through the animation.</span>
       <label class="btn up" for="file">Use your own photo<input type="file" id="file" accept="image/*"></label>
       <button class="btn" id="reset" type="button" hidden>Back to the Matterhorn</button>
       <span class="credit">Photo: the Matterhorn reflected in the Riffelsee, by Dirk Beyer, <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>, via <a href="https://commons.wikimedia.org/wiki/File:Matterhorn_Riffelsee_2005-06-11_(cropped).jpg">Wikimedia Commons</a>; cropped and resized to 448 × 448.</span>
@@ -376,7 +378,11 @@ const L = {W: 800, H: 780, cx: 400, cy: 392, N: 28, P: 16, G: 6, Z: 320};
 const C = {bg: '#000', ink: '#ece9e1', mute: '#a4a8b1', blue: '#58c4dd', green: '#83c167', yel: '#f4d35e', r: '#fc6255', g: '#83c167', b: '#58c4dd'};
 const CH = [['R', C.r, '#ff0000'], ['G', C.g, '#00ff00'], ['B', C.b, '#0000ff']];
 const note = document.getElementById('note'), fileIn = document.getElementById('file'), resetBtn = document.getElementById('reset');
-const NOTE = 'Press play, or drag the bar to move through the animation.';
+// One page, two versions: / plays the voice-over, /silent (or ?voice=off) is the same page without it.
+const VOICED = !/^\/silent\/?$/.test(location.pathname) && new URLSearchParams(location.search).get('voice') !== 'off';
+const NOTE = VOICED ? 'Press play to hear the narration, or drag the bar to move through the animation.'
+                    : 'Press play, or drag the bar to move through the animation.';
+note.textContent = NOTE;
 let ctx = null;                                   // the canvas being drawn right now
 
 /* ---------- source image (448 x 448), its three channels and its pixel values ---------- */
@@ -2021,15 +2027,39 @@ function render3(t, fs) {
 const ICON = {
   play: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1l11 6-11 6z"/></svg>',
   pause: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1h4v12H2zM8 1h4v12H8z"/></svg>',
-  replay: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1a6 6 0 1 1-6 6h2a4 4 0 1 0 1.2-2.8L6 6H1V1l1.8 1.8A6 6 0 0 1 7 1z"/></svg>'
+  replay: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1a6 6 0 1 1-6 6h2a4 4 0 1 0 1.2-2.8L6 6H1V1l1.8 1.8A6 6 0 0 1 7 1z"/></svg>',
+  listen: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 5h3l4-3v10L4 9H1z"/><path d="M10 4.6a3.4 3.4 0 0 1 0 4.8M11.6 2.8a6 6 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+  mute: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 5h3l4-3v10L4 9H1z"/><path d="M9.6 5.2l3.6 3.6M13.2 5.2L9.6 8.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>'
 };
+/* Voice-over: one recorded clip per chapter, audio/<figure id>_<chapter number>.mp3.
+   Play, Replay and the chapter buttons narrate when the voice is on; animations that start by
+   themselves (on load, on scroll) stay silent. While a clip is talking, the animation holds at the
+   end of its chapter until the clip finishes. Listen / Mute switches the voice for all figures. */
+const VOICE = {on: VOICED && (() => { try { return localStorage.getItem('voice') !== 'off'; } catch (e) { return true; } })()};
+const setVoice = on => { VOICE.on = on; try { localStorage.setItem('voice', on ? 'on' : 'off'); } catch (e) {} };
 function player(root, T, steps, render) {
   const cv = root.querySelector('canvas'), c2 = cv.getContext('2d');
   const btn = root.querySelector('.play'), scrub = root.querySelector('.scrub'), clock = root.querySelector('.clock'), stepsEl = root.querySelector('.steps');
   scrub.max = T * 1000;
   stepsEl.innerHTML = steps.map(([n], i) => `<button class="chip" type="button" data-i="${i}">${n}</button>`).join('');
   const chips = [...stepsEl.children];
-  const P = {t: 0, playing: false, last: 0, T};
+  const vbtn = VOICED ? document.createElement('button') : null;   // no Listen/Mute button on /silent
+  if (vbtn) { vbtn.type = 'button'; vbtn.className = 'btn voice'; btn.after(vbtn); }
+  const P = {t: 0, playing: false, last: 0, T, voiced: false, vch: -1, talking: false};
+  const at = t => { let on = 0; steps.forEach(([, s], i) => { if (t >= s) on = i; }); return on; };
+  let clips = null;                                // Audio elements, made the first time this figure speaks
+  const clip = i => {
+    if (!clips) clips = steps.map((_, k) => {
+      const a = new Audio(); a.preload = 'auto'; a.src = `audio/${root.id}_${k + 1}.mp3`;
+      const done = () => { if (P.vch === k) P.talking = false; };
+      a.addEventListener('ended', done); a.addEventListener('error', done);
+      return a;
+    });
+    return clips[i];
+  };
+  const start = a => { const p = a.play(); if (p) p.catch(() => { if (clips[P.vch] === a) P.talking = false; }); };
+  P.hush = () => { if (clips && P.vch >= 0) { clips[P.vch].pause(); clips[P.vch].currentTime = 0; } P.vch = -1; P.talking = false; };
+  P.say = i => { P.hush(); const a = clip(i); P.vch = i; P.talking = true; a.currentTime = 0; start(a); };
   P.draw = () => {
     const w = cv.clientWidth; if (!w) return;
     const dpr = window.devicePixelRatio || 1, pw = Math.round(w * dpr), phh = Math.round(w * L.H / L.W * dpr);
@@ -2042,6 +2072,10 @@ function player(root, T, steps, render) {
   P.setBtn = () => {
     const kind = P.playing ? 'pause' : P.t >= T ? 'replay' : 'play';
     btn.innerHTML = ICON[kind] + (kind === 'pause' ? 'Pause' : kind === 'replay' ? 'Replay' : 'Play');
+    if (!vbtn) return;
+    const narrating = P.playing && P.voiced;
+    vbtn.innerHTML = narrating ? ICON.mute + '<span>Mute</span>' : ICON.listen + '<span>Listen</span>';
+    vbtn.setAttribute('aria-label', narrating ? 'Mute the narration' : 'Play with narration');
   };
   P.sync = () => {
     scrub.value = Math.round(P.t * 1000);
@@ -2053,15 +2087,37 @@ function player(root, T, steps, render) {
   };
   const frame = now => {
     if (!P.playing) return;
-    P.t = Math.min(T, P.t + (now - P.last) / 1000); P.last = now; P.sync();
-    if (P.t >= T) { P.playing = false; P.setBtn(); return; }
-    requestAnimationFrame(frame);
+    let t = Math.min(T, P.t + Math.max(0, Math.min(.25, (now - P.last) / 1000))); P.last = now;   // never step backwards
+    if (P.voiced && P.talking) {                   // still talking about this chapter: wait at its end
+      const end = P.vch + 1 < steps.length ? steps[P.vch + 1][1] - 1e-3 : T;
+      t = Math.min(t, Math.max(P.t, end));
+    }
+    P.t = t;
+    if (P.voiced && at(P.t) !== P.vch) P.say(at(P.t));
+    P.sync();
+    if (P.t >= T && !(P.voiced && P.talking)) { P.playing = false; P.setBtn(); return; }
+    P.raf = requestAnimationFrame(frame);
   };
-  P.play = () => { if (P.t >= T) P.t = 0; P.playing = true; P.last = performance.now(); P.setBtn(); requestAnimationFrame(frame); };
-  P.pause = () => { P.playing = false; P.setBtn(); };
+  P.play = (voiced = VOICE.on) => {
+    if (P.t >= T) { P.t = 0; P.hush(); }
+    P.voiced = voiced;
+    if (voiced) {
+      players.forEach(q => { if (q !== P && q.voiced && q.playing) q.pause(); });   // one voice at a time
+      const i = at(P.t);
+      if (P.vch !== i) P.say(i); else if (P.talking) start(clips[i]);             // resume a paused clip
+    }
+    P.playing = true; P.last = performance.now(); P.setBtn();
+    cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(frame);   // only one frame loop per player
+  };
+  P.pause = () => { P.playing = false; if (clips && P.vch >= 0) clips[P.vch].pause(); P.setBtn(); };
   btn.addEventListener('click', () => P.playing ? P.pause() : P.play());
-  scrub.addEventListener('input', () => { P.pause(); P.t = scrub.value / 1000; P.sync(); });
-  stepsEl.addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; P.t = steps[+b.dataset.i][1]; P.sync(); P.play(); });
+  if (vbtn) vbtn.addEventListener('click', () => {
+    if (P.playing && P.voiced) { setVoice(false); P.hush(); P.voiced = false; P.setBtn(); return; }   // Mute: keep animating, silently
+    setVoice(true); P.pause(); P.hush();                                                              // Listen: narrate from this chapter's start
+    P.t = P.t >= T ? 0 : steps[at(P.t)][1]; P.sync(); P.play(true);
+  });
+  scrub.addEventListener('input', () => { P.pause(); P.hush(); P.t = scrub.value / 1000; P.sync(); });
+  stepsEl.addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; P.pause(); P.hush(); P.t = steps[+b.dataset.i][1]; P.sync(); P.play(); });
   const ro = new ResizeObserver(P.draw); ro.observe(cv);
   P.setBtn(); P.sync();
   players.push(P);
@@ -2117,9 +2173,9 @@ loadPhoto();
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (reduce) { players.forEach(p => { p.t = p.T; p.setBtn(); p.sync(); }); }
 else {
-  p1.play();
+  p1.play(false);                                // autoplay stays silent
   [[p2, 'fig2'], [p3, 'fig3'], [p4, 'fig4'], [p5, 'fig5'], [p6, 'fig6'], [p7, 'fig7'], [p8, 'fig8'], [p9, 'fig9']].forEach(([p, id]) => {
-    const ob = new IntersectionObserver(es => { if (es[0].isIntersecting) { ob.disconnect(); if (p.t === 0) p.play(); } }, {threshold: .5});
+    const ob = new IntersectionObserver(es => { if (es[0].isIntersecting) { ob.disconnect(); if (p.t === 0) p.play(false); } }, {threshold: .5});
     ob.observe(document.getElementById(id));
   });
 }
