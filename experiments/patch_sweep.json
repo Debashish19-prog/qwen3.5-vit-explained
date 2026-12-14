@@ -1,0 +1,191 @@
+[
+ {
+  "label": "patch 8x8",
+  "kind": "patch",
+  "patch": 8,
+  "image": 448,
+  "grid": [
+   56,
+   56
+  ],
+  "patches": 3136,
+  "llm_tokens": 784,
+  "vit_ms": 193.2,
+  "p_country": 0.6953,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.668,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic, snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm body of water in the foreground.",
+  "describe_s": 1.0
+ },
+ {
+  "label": "patch 14x14",
+  "kind": "patch",
+  "patch": 14,
+  "image": 448,
+  "grid": [
+   32,
+   32
+  ],
+  "patches": 1024,
+  "llm_tokens": 256,
+  "vit_ms": 56.5,
+  "p_country": 0.8301,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.6974,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic, snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm, partially frozen lake in the foreground.",
+  "describe_s": 0.7
+ },
+ {
+  "label": "patch 16x16",
+  "kind": "patch",
+  "patch": 16,
+  "image": 448,
+  "grid": [
+   28,
+   28
+  ],
+  "patches": 784,
+  "llm_tokens": 196,
+  "vit_ms": 46.8,
+  "p_country": 0.8258,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.6724,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm, partially frozen lake in the foreground.",
+  "describe_s": 0.7
+ },
+ {
+  "label": "patch 28x28",
+  "kind": "patch",
+  "patch": 28,
+  "image": 448,
+  "grid": [
+   16,
+   16
+  ],
+  "patches": 256,
+  "llm_tokens": 64,
+  "vit_ms": 26.6,
+  "p_country": 0.8466,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.5656,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection perfectly mirrored in a calm body of water below.",
+  "describe_s": 0.6
+ },
+ {
+  "label": "patch 32x32",
+  "kind": "patch",
+  "patch": 32,
+  "image": 448,
+  "grid": [
+   14,
+   14
+  ],
+  "patches": 196,
+  "llm_tokens": 49,
+  "vit_ms": 21.7,
+  "p_country": 0.8436,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.4031,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection perfectly mirrored in a calm body of water below.",
+  "describe_s": 0.6
+ },
+ {
+  "label": "patch 56x56",
+  "kind": "patch",
+  "patch": 56,
+  "image": 448,
+  "grid": [
+   8,
+   8
+  ],
+  "patches": 64,
+  "llm_tokens": 16,
+  "vit_ms": 16.3,
+  "p_country": 0.7148,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.0405,
+  "top_mountain": " Ch",
+  "ans_mountain": "Chail",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection mirrored in a calm body of water below.",
+  "describe_s": 0.5
+ },
+ {
+  "label": "patch 112x112",
+  "kind": "patch",
+  "patch": 112,
+  "image": 448,
+  "grid": [
+   4,
+   4
+  ],
+  "patches": 16,
+  "llm_tokens": 4,
+  "vit_ms": 17.5,
+  "p_country": 0.824,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.3431,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, with a serene lake reflecting its brilliant white form.",
+  "describe_s": 0.5
+ },
+ {
+  "label": "photo 896x896, patch 16x16",
+  "kind": "resize",
+  "patch": 16,
+  "image": 896,
+  "grid": [
+   56,
+   56
+  ],
+  "patches": 3136,
+  "llm_tokens": 784,
+  "vit_ms": 196.3,
+  "p_country": 0.664,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.5411,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection mirrored in a calm body of water in the foreground.",
+  "describe_s": 1.0
+ },
+ {
+  "label": "photo 224x224, patch 16x16",
+  "kind": "resize",
+  "patch": 16,
+  "image": 224,
+  "grid": [
+   14,
+   14
+  ],
+  "patches": 196,
+  "llm_tokens": 49,
+  "vit_ms": 23.6,
+  "p_country": 0.9171,
+  "top_country": " Switzerland",
+  "ans_country": "Switzerland",
+  "p_mountain": 0.3861,
+  "top_mountain": " Matter",
+  "ans_mountain": "Matterhorn",
+  "describe": "A majestic snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm body of water in the foreground.",
+  "describe_s": 0.6
+ }
+]

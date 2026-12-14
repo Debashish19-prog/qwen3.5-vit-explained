@@ -1,0 +1,23 @@
+[
+ {
+  "question": "Describe this image.",
+  "chat_text": "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Describe this image.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "answer": "This image captures a breathtaking, symmetrical mountain landscape under a clear, deep blue sky. The central focus is the iconic **Matterhorn**, a pyramid-shaped peak that dominates the frame. Its snow-capped summit gleams under bright sunlight, while the lower slopes and ridges are covered in patches of white snow and gray rock, revealing rugged textures and geological features.\n\nIn the foreground, a calm body of water — likely a lake or pond — mirrors the Matterhorn and its surroundings with remarkable clarity. The reflection shows the mountain’s peak, snow-covered ridges, and parts of the surrounding terrain, creating a perfect visual symmetry. The water’s surface is still, enhancing the serene and majestic atmosphere.\n\nThe terrain around the lake consists of rocky outcrops and sparse vegetation, with some areas showing remnants of snow or moss. The sky is cloudless, emphasizing the vastness and purity of the scene. This image evokes a sense of awe, tranquility, and the raw beauty of alpine wilderness — a classic example of natural grandeur often celebrated in photography and literature.\n\nOverall, the composition balances the imposing silhouette of the Matterhorn with the reflective, peaceful foreground, creating a harmonious and visually striking landscape.",
+  "answer_tokens": 251,
+  "finished": true
+ },
+ {
+  "question": "Where was this photo taken? Answer in one sentence.",
+  "chat_text": "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Where was this photo taken? Answer in one sentence.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "answer": "Switzerland",
+  "answer_tokens": 4,
+  "finished": true
+ },
+ {
+  "question": "Name the mountain in this photo.",
+  "chat_text": "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Name the mountain in this photo.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "answer": "The mountain in this photo is the **Matterhorn** (German: *Matterhorn* — meaning “stone mountain”).\n\nIt’s one of the most famous and iconic peaks in the Swiss Alps, located in the Matterhorn Range. The image you’ve provided is a classic view of the Matterhorn from the Matterhorn Lake, which is a popular viewing spot for tourists. The snow-capped peak reflects beautifully in the calm water below, and the clear blue sky enhances the majestic appearance.\n\nThe Matterhorn is part of the Matterhorn Range, which is a major mountain range in the Swiss Alps, stretching from the Swiss Alps to the Pyrenees.",
+  "answer_tokens": 137,
+  "finished": true
+ }
+]

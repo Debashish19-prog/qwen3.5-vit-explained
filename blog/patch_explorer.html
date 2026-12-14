@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch size explorer</title>
+<meta name="description" content="What happens to Qwen3.5's vision transformer when the 16×16 patches get bigger or smaller: cost, tokens and answers, measured on the real model with two photos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Same look as the blog: black ground, dot grid, Silkscreen headings, Instrument Sans text, JetBrains Mono labels.
+   Colour only in the answer series: blue = first question, orange = second (validated on #0a0a0a). */
+:root{color-scheme:dark;--bg:#000;--panel:#0a0a0a;--ink:#fff;--txt:#d4d4d4;--mute:#8a8a8a;--rule:rgba(255,255,255,.12);
+  --s1:#338ced;--s2:#e76624;--bar:#bdbdbd;
+  --display:'Silkscreen',monospace;--sans:'Instrument Sans',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--txt);font:17px/1.7 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(ellipse 80% 50% at 50% -10%,rgba(255,255,255,.07),transparent 70%),radial-gradient(circle,rgba(255,255,255,.08) 1px,transparent 1.3px) 0 0/18px 18px}
+main{position:relative;z-index:1;padding:clamp(28px,5vw,72px) max(5vw,16px) 72px}
+.col{max-width:680px;margin:0 auto}
+.wide{max-width:1040px;margin:28px auto 40px}
+.tag{display:inline-flex;flex-wrap:wrap;gap:10px;align-items:center;font:11px/1.6 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--mute);margin:0 0 18px}
+.tag b{color:var(--bg);background:var(--ink);padding:3px 8px;border-radius:2px;font-weight:500}
+.tag i{font-style:normal;color:var(--s2);border:1px solid var(--s2);padding:2px 7px;border-radius:2px}
+h1{font:700 clamp(32px,6.4vw,54px)/.98 var(--display);letter-spacing:-.02em;color:var(--ink);margin:0 0 26px;text-wrap:balance}
+h2{font:700 23px/1.15 var(--display);letter-spacing:-.01em;color:var(--ink);margin:60px 0 14px;text-wrap:balance}
+h2 .ph{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);vertical-align:middle;margin-left:10px}
+h3{font:500 11px/1.4 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mute);margin:0 0 10px}
+p{margin:0 0 18px}
+b,strong{color:var(--ink);font-weight:600}
+a{color:var(--ink)}
+.aside{color:var(--mute);font-size:15px}
+.col ul{margin:0 0 18px;padding-left:22px}
+.col li{margin:0 0 10px}
+.col li::marker{color:var(--mute)}
+.calc{font:14px/1.75 var(--mono);color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px 18px;margin:0 0 20px;overflow-x:auto;white-space:pre}
+.calc,.q,.tbl,.ansc{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+
+/* sticky switch bar: photo + patch size */
+.bar{position:sticky;top:0;z-index:20;margin:0 calc(-1 * max(5vw,16px));padding:10px max(5vw,16px);background:rgba(0,0,0,.86);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+@media(max-width:1260px){.embedded .bar{padding-right:calc(max(5vw,16px) + 104px)}}  /* room for the blog overlay's Close button */
+.bar>div{max-width:1040px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px 26px}
+.grp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.grp>span{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute);margin-right:6px}
+.chip{min-height:36px;padding:0 12px;border-radius:3px;border:1px solid var(--rule);background:transparent;color:var(--mute);font:500 12px var(--mono);letter-spacing:.06em;cursor:pointer;font-variant-numeric:tabular-nums}
+.chip:hover{color:var(--ink);border-color:rgba(255,255,255,.3)}
+.chip[aria-pressed=true]{color:var(--bg);background:var(--ink);border-color:var(--ink)}
+.chip small{font-size:9.5px;letter-spacing:.12em;opacity:.75;margin-left:5px;text-transform:uppercase}
+.sw{display:inline-flex;border:1px solid var(--ink);border-radius:3px;overflow:hidden}
+.sw button{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 14px 0 6px;border:0;background:transparent;color:var(--ink);font:500 12px var(--mono);letter-spacing:.06em;cursor:pointer}
+.sw button+button{border-left:1px solid var(--ink)}
+.sw button img{width:26px;height:26px;border-radius:2px;object-fit:cover;opacity:.75}
+.sw button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.sw button[aria-pressed=true] img{opacity:1}
+.chip:focus-visible,.cell:focus-visible,.sw button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+/* explorer: photo + facts */
+.ex{display:grid;grid-template-columns:minmax(0,448px) minmax(0,1fr);gap:22px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px}
+.photo{position:relative;padding:0;overflow:hidden;cursor:crosshair}
+.photo canvas{display:block;width:100%;aspect-ratio:1}
+.zoom{display:flex;gap:14px;align-items:center;margin-top:14px}
+.zoom canvas{flex:none;width:112px;height:112px;border:1px solid var(--rule);image-rendering:pixelated;background:#000}
+.zoom p{margin:0;font:13px/1.6 var(--mono);color:var(--txt)}
+.credit{margin:12px 0 0;font-size:12.5px;line-height:1.5;color:var(--mute)}
+.credit a{color:var(--mute)}
+.facts{width:100%;border-collapse:collapse;font-size:15px}
+.facts td{padding:9px 0;border-bottom:1px solid var(--rule);vertical-align:baseline}
+.facts tr:last-child td{border-bottom:0}
+.facts td.v{text-align:right;font:500 14px var(--mono);color:var(--ink);white-space:nowrap;padding-left:12px;font-variant-numeric:tabular-nums}
+.facts td.d{text-align:right;font:12px var(--mono);color:var(--mute);white-space:nowrap;padding-left:12px;width:1%;font-variant-numeric:tabular-nums}
+.facts .g td{padding-top:16px;font:500 10.5px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mute)}
+.facts tr.qr td{border-bottom:0;padding-bottom:0}
+.facts td.ansc{font:500 14px/1.55 var(--mono);color:var(--ink)}
+.facts td.ansc p{margin:0 0 4px}
+.facts td.ansc.bad{color:var(--mute)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:0}
+.bad{color:var(--mute)}
+.say{margin:12px 0 0;padding:12px 14px;border-left:2px solid var(--rule);font-size:15px;line-height:1.6;color:var(--txt)}
+.say .q{display:inline-block;margin-bottom:4px}
+
+/* prompts and answers */
+.q{font:13px/1.55 var(--mono);color:var(--mute)}
+h3.part{margin:40px 0 14px;color:var(--ink)}
+.qs{margin:0 0 12px;padding-left:22px}
+.qs li{margin:0 0 6px}
+.qs li::marker{font:13px var(--mono);color:var(--mute)}
+.qa{background:var(--panel);border:1px solid var(--rule);border-radius:6px;margin:0 0 14px;overflow:hidden}
+.qa .q{padding:10px 16px;border-bottom:1px solid var(--rule);color:var(--ink)}
+.qa .q::before{content:"Q  ";color:var(--mute)}
+.qa .a{padding:14px 16px 2px;font-size:15.5px;line-height:1.65}
+.qa .a p{margin:0 0 12px}
+.qa .a ul{margin:0 0 12px;padding-left:20px}
+.qa .a li{margin:0 0 6px}
+.ans3 td.desc{white-space:normal;text-align:left;font:14px/1.55 var(--sans);min-width:300px}
+.ans3 td.wrap{white-space:normal;text-align:left;max-width:240px}
+.tbl.ans3 th{text-align:left}
+.ans3 .pc{color:var(--mute);margin-left:4px;white-space:nowrap}
+
+/* charts */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.legend{display:flex;gap:16px;font:12px var(--mono);color:var(--txt);margin:0 0 6px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:2px;border-radius:1px}
+.sub{font-size:14px;color:var(--mute);margin:0 0 10px;line-height:1.5}
+.tip{position:absolute;pointer-events:none;z-index:5;background:#000;border:1px solid rgba(255,255,255,.3);border-radius:4px;padding:8px 10px;font:12px/1.55 var(--mono);color:var(--txt);white-space:nowrap;opacity:0;transition:opacity .12s;max-width:340px}
+.tip b{color:var(--ink);font-weight:600}
+.tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:0}
+
+/* full table */
+.tbl{width:100%;border-collapse:collapse;font:13px var(--mono);font-variant-numeric:tabular-nums}
+.tbl th{font-weight:500;color:var(--mute);text-align:right;padding:8px 10px;border-bottom:1px solid var(--rule);font-size:11px;letter-spacing:.06em;white-space:nowrap;vertical-align:bottom}
+.tbl td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--rule);color:var(--txt);white-space:nowrap;vertical-align:top}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl tr.orig td{color:var(--ink)}
+.tbl tr.sel td{background:rgba(255,255,255,.05)}
+.scroll{overflow-x:auto}
+
+@media(max-width:860px){.ex,.charts{grid-template-columns:1fr}.ex .photo{max-width:448px}}
+@media(max-width:560px){.sw button{padding:0 10px 0 4px}.sw button img{display:none}.bar>div{gap:8px}}
+</style>
+</head>
+<body>
+<main>
+<div class="col">
+  <div class="tag"><b>Explorer</b> Qwen3.5 ViT · patch size</div>
+  <h1>Bigger patches, smaller patches</h1>
+  <p>The real model cuts a 448 × 448 photo into patches of <b>16 × 16</b> pixels. That gives a 28 × 28 grid, so <b>784 patches</b>. After the ViT, the 2 × 2 merger turns them into <b>196 tokens</b> for the language model.</p>
+  <p>But why 16? What if each patch were smaller, so we saw more detail? Or bigger, so there were fewer patches to work through? Here we try it on the <b>real Qwen3.5-0.8B</b> with two photos: a famous <b>mountain</b>, and a New York police <b>truck</b> whose number plate the model has to read.</p>
+  <p class="aside">Switch the photo and the patch size in the bar below; it stays at the top while you scroll. Click the photo to look at a different patch.</p>
+</div>
+
+<div class="bar" role="toolbar" aria-label="Photo and patch size">
+  <div>
+    <div class="grp"><span>Photo</span><div class="sw" id="sw"></div></div>
+    <div class="grp" id="chips"><span>Patch size</span></div>
+  </div>
+</div>
+
+<section class="wide" aria-label="Patch size explorer">
+  <div class="ex">
+    <div>
+      <div class="card photo"><canvas id="ph" width="896" height="896" aria-label="The photo with the patch grid drawn on it"></canvas></div>
+      <div class="zoom"><canvas id="zm" width="112" height="112" aria-label="The chosen patch, enlarged"></canvas><p id="zoomTxt"></p></div>
+      <p class="credit" id="credit"></p>
+    </div>
+    <div class="card">
+      <table class="facts" id="facts"></table>
+      <div class="say" id="say"></div>
+    </div>
+  </div>
+</section>
+
+<div class="col">
+  <h2>The exact prompts and answers <span class="ph" data-photo-name></span></h2>
+  <h3 class="part">1 · The normal model, 16 × 16, full answers</h3>
+  <div id="qa1"></div>
+
+  <h3 class="part" id="qa2title"></h3>
+  <ol class="qs" id="qa2qs"></ol>
+  <p class="aside" id="qa2note"></p>
+</div>
+<section class="wide card scroll"><table class="tbl ans3" id="qa2"></table></section>
+
+<div class="col">
+  <h2>Cost against quality <span class="ph" data-photo-name></span></h2>
+  <p>Each patch size has a cost (how long the ViT takes) and a quality (how well the model answers). Hover a column to see its numbers. Click a column to pick that size.</p>
+</div>
+<section class="wide charts" aria-label="Charts">
+  <div class="card chart">
+    <h3>Cost · ViT time</h3>
+    <p class="sub">Milliseconds for the 12 ViT blocks + merger, on a Mac mini (M4 Pro). Lower is cheaper.</p>
+    <div id="c1"></div><div class="tip" id="t1"></div>
+  </div>
+  <div class="card chart">
+    <h3 id="c2title"></h3>
+    <div class="legend" id="c2legend"></div>
+    <p class="sub" id="c2sub"></p>
+    <div id="c2"></div><div class="tip" id="t2"></div>
+  </div>
+</section>
+
+<div class="col">
+  <h2>What we learned <span class="ph" data-photo-name></span></h2>
+  <ul id="learn"></ul>
+  <p>One surprise from the arithmetic: the <b>patch embedding costs the same at every size</b>. More patches means fewer numbers in each one, so the total stays the same:</p>
+<pre class="calc">patches × numbers per patch = (448 ÷ p)² × (6 × p²)
+                            = 6 × 448²  = 1,204,224   for every p</pre>
+  <p>All the extra cost lands in the 12 ViT blocks, where every patch looks at every other patch. Twice as many patches means <b>four times</b> as much attention work.</p>
+</div>
+
+<div class="col">
+  <h2>All the numbers <span class="ph" data-photo-name></span></h2>
+</div>
+<section class="wide card scroll"><table class="tbl" id="all"></table></section>
+</main>
+
+<script>
+/* All answers are copied from the saved runs of the real Qwen3.5-0.8B:
+   experiments/run_prompts.py, patch_sweep.py, sweep_plate.py  ->  prompts_answers.json, patch_sweep.json, plate_sweep.json */
+if (window.top !== window.self) document.documentElement.classList.add("embedded");
+const PHOTOS = [
+ {
+  "label": "Matterhorn",
+  "src": "matterhorn_448.jpg",
+  "focus": {
+   "x": 215,
+   "y": 40
+  },
+  "credit": "Photo: the Matterhorn reflected in the Riffelsee, by Dirk Beyer, <a href=\"https://creativecommons.org/licenses/by-sa/3.0/\">CC BY-SA 3.0</a>, via <a href=\"https://commons.wikimedia.org/wiki/File:Matterhorn_Riffelsee_2005-06-11_(cropped).jpg\">Wikimedia Commons</a>; cropped and resized to 448 × 448.",
+  "qs": [
+   {
+    "key": "country",
+    "q": "Which country was this photo taken in? Answer with one word.",
+    "kind": "prob",
+    "truth": "Switzerland",
+    "color": "var(--s1)",
+    "label": "“Switzerland”",
+    "short": "country",
+    "end": "Switzerland"
+   },
+   {
+    "key": "mountain",
+    "q": "What is the name of this mountain? Answer with one word.",
+    "kind": "prob",
+    "truth": "Matterhorn",
+    "color": "var(--s2)",
+    "label": "“Matterhorn”",
+    "short": "mountain",
+    "end": "Matterhorn"
+   }
+  ],
+  "desc": "Describe this image in one sentence.",
+  "runs": [
+   {
+    "p": 8,
+    "grid": 56,
+    "ms": 193.2,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.6953,
+     "mountain": 0.668
+    },
+    "d": "A majestic, snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm body of water in the foreground."
+   },
+   {
+    "p": 14,
+    "grid": 32,
+    "ms": 56.5,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.8301,
+     "mountain": 0.6974
+    },
+    "d": "A majestic, snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm, partially frozen lake in the foreground."
+   },
+   {
+    "p": 16,
+    "grid": 28,
+    "ms": 46.8,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.8258,
+     "mountain": 0.6724
+    },
+    "d": "A majestic snow-capped mountain peaks against a clear blue sky, with its reflection mirrored in a calm, partially frozen lake in the foreground."
+   },
+   {
+    "p": 28,
+    "grid": 16,
+    "ms": 26.6,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.8466,
+     "mountain": 0.5656
+    },
+    "d": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection perfectly mirrored in a calm body of water below."
+   },
+   {
+    "p": 32,
+    "grid": 14,
+    "ms": 21.7,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.8436,
+     "mountain": 0.4031
+    },
+    "d": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection perfectly mirrored in a calm body of water below."
+   },
+   {
+    "p": 56,
+    "grid": 8,
+    "ms": 16.3,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Chail"
+    },
+    "score": {
+     "country": 0.7148,
+     "mountain": 0.0405
+    },
+    "d": "A majestic snow-capped mountain peaks against a clear blue sky, its reflection mirrored in a calm body of water below."
+   },
+   {
+    "p": 112,
+    "grid": 4,
+    "ms": 17.5,
+    "ans": {
+     "country": "Switzerland",
+     "mountain": "Matterhorn"
+    },
+    "score": {
+     "country": 0.824,
+     "mountain": 0.3431
+    },
+    "d": "A majestic snow-capped mountain peaks against a clear blue sky, with a serene lake reflecting its brilliant white form."
+   }
+  ],
+  "test1": [
+   {
+    "q": "Describe this image.",
+    "a": "This image captures a breathtaking, symmetrical mountain landscape under a clear, deep blue sky. The central focus is the iconic **Matterhorn**, a pyramid-shaped peak that dominates the frame. Its snow-capped summit gleams under bright sunlight, while the lower slopes and ridges are covered in patches of white snow and gray rock, revealing rugged textures and geological features.\n\nIn the foreground, a calm body of water — likely a lake or pond — mirrors the Matterhorn and its surroundings with remarkable clarity. The reflection shows the mountain’s peak, snow-covered ridges, and parts of the surrounding terrain, creating a perfect visual symmetry. The water’s surface is still, enhancing the serene and majestic atmosphere.\n\nThe terrain around the lake consists of rocky outcrops and sparse vegetation, with some areas showing remnants of snow or moss. The sky is cloudless, emphasizing the vastness and purity of the scene. This image evokes a sense of awe, tranquility, and the raw beauty of alpine wilderness — a classic example of natural grandeur often celebrated in photography and literature.\n\nOverall, the composition balances the imposing silhouette of the Matterhorn with the reflective, peaceful foreground, creating a harmonious and visually striking landscape."
+   },
+   {
+    "q": "Where was this photo taken? Answer in one sentence.",
+    "a": "Switzerland"
+   },
+   {
+    "q": "Name the mountain in this photo.",
+    "a": "The mountain in this photo is the **Matterhorn** (German: *Matterhorn* — meaning “stone mountain”).\n\nIt’s one of the most famous and iconic peaks in the Swiss Alps, located in the Matterhorn Range. The image you’ve provided is a classic view of the Matterhorn from the Matterhorn Lake, which is a popular viewing spot for tourists. The snow-capped peak reflects beautifully in the calm water below, and the clear blue sky enhances the majestic appearance.\n\nThe Matterhorn is part of the Matterhorn Range, which is a major mountain range in the Swiss Alps, stretching from the Swiss Alps to the Pyrenees."
+   }
+  ],
+  "test1Note": "The name is right, but the long answer makes some things up: “Matterhorn” does not mean “stone mountain”, the lake is the Riffelsee (there is no “Matterhorn Lake”), and there is no “Matterhorn Range”. The Alps do not stretch to the Pyrenees either.",
+  "chart2": {
+   "title": "Quality · how sure it is",
+   "sub": "Chance the model gives the right one-word answer. Higher is better.",
+   "ticks": [
+    0,
+    0.25,
+    0.5,
+    0.75,
+    1
+   ]
+  },
+  "scoreNote": "The % is how sure the model was of the right word. ✗ marks a wrong answer.",
+  "learned": [
+   "<b>Smaller patches cost a lot more.</b> With 8 × 8 patches there are 3,136 of them, 4 times as many. The ViT took <b>193 ms instead of 47 ms</b>, and the language model has to read 784 image tokens instead of 196. On this photo it was <b>no more sure</b> of the answers.",
+   "<b>Bigger patches are cheaper but blurrier.</b> With 32 × 32 patches the ViT takes 22 ms and sends only 49 tokens. The model still says Switzerland and Matterhorn, but it is less sure of the name: <b>40% instead of 67%</b>. At 56 × 56 it named the wrong mountain.",
+   "<b>“Switzerland” survived every size</b>, even with only 4 tokens. Snow, a sharp peak and a lake are big things, so they still show in very coarse patches. The <i>name</i> of the mountain needs its exact shape, which coarse patches blur away.",
+   "<b>8, 14 and 16 are all about as good</b> (67–70% for Matterhorn). Paying 4 times more for 8 × 8 bought nothing here, so 16 × 16 looks like a good trade.",
+   "<b>One photo is noisy.</b> With 112 × 112 patches (4 tokens) the model was more sure of “Matterhorn” than with 56 × 56 (16 tokens). That is probably luck, not a rule. That is why we also tried a second photo."
+  ]
+ },
+ {
+  "label": "NYPD truck",
+  "src": "nypd_448.jpg",
+  "focus": {
+   "x": 305,
+   "y": 326
+  },
+  "credit": "Photo: “NYPD Police Car 3”, by Tony Hisgett, <a href=\"https://creativecommons.org/licenses/by/2.0/\">CC BY 2.0</a>, via <a href=\"https://commons.wikimedia.org/wiki/File:NYPD_Police_Car_3_(27211199483).jpg\">Wikimedia Commons</a>; cropped and resized to 448 × 448.",
+  "qs": [
+   {
+    "key": "plate",
+    "q": "What is written on the number plate?",
+    "kind": "chars",
+    "len": 6,
+    "truth": "8241 15",
+    "color": "var(--s1)",
+    "label": "plate characters right",
+    "short": "plate",
+    "end": "plate"
+   }
+  ],
+  "desc": "Describe this image in one sentence.",
+  "runs": [
+   {
+    "p": 8,
+    "grid": 56,
+    "ms": 193.1,
+    "ans": {
+     "plate": "8241"
+    },
+    "score": {
+     "plate": 0.667
+    },
+    "d": "A white police Ford truck with \"POLICE\" lettering on the hood is parked on a city street, with other vehicles and buildings in the background."
+   },
+   {
+    "p": 14,
+    "grid": 32,
+    "ms": 56.2,
+    "ans": {
+     "plate": "824115"
+    },
+    "score": {
+     "plate": 1.0
+    },
+    "d": "A white Ford police truck with blue markings and a license plate reading 82415 is parked on a city street."
+   },
+   {
+    "p": 16,
+    "grid": 28,
+    "ms": 45.5,
+    "ans": {
+     "plate": "824115"
+    },
+    "score": {
+     "plate": 1.0
+    },
+    "d": "A white police truck with a Ford grille and license plate 8241 is parked on a city street."
+   },
+   {
+    "p": 28,
+    "grid": 16,
+    "ms": 25.7,
+    "ans": {
+     "plate": "28411"
+    },
+    "score": {
+     "plate": 0.667
+    },
+    "d": "A white Ford police vehicle with blue markings and a license plate reading 82411 is parked on a city street."
+   },
+   {
+    "p": 32,
+    "grid": 14,
+    "ms": 23.2,
+    "ans": {
+     "plate": "4841"
+    },
+    "score": {
+     "plate": 0.5
+    },
+    "d": "A white Ford F-series truck with blue markings and a license plate reads \"4841\" is parked on a city street."
+   },
+   {
+    "p": 56,
+    "grid": 8,
+    "ms": 17.3,
+    "ans": {
+     "plate": "The number plate reads:\n\n**123456**\n\nIt’s a white plate with black numerals, mounted on the front bumper of the Ford F-150 pickup truck."
+    },
+    "score": {
+     "plate": 0.333
+    },
+    "d": "A white Ford F-150 pickup truck with blue and white stripes is parked on a city street."
+   },
+   {
+    "p": 112,
+    "grid": 4,
+    "ms": 17.3,
+    "ans": {
+     "plate": "R11"
+    },
+    "score": {
+     "plate": 0.333
+    },
+    "d": "A white Ford F-150 is parked in front of a building with a sign that reads \"The 100%.\""
+   }
+  ],
+  "test1": [
+   {
+    "q": "Describe this image.",
+    "a": "This image shows the front of a white Ford F-150 pickup truck, prominently displaying the word “POLICE” in blue lettering on its hood and along the side of the vehicle. The truck is parked on a city street, likely in an urban environment given the surrounding buildings and traffic.\n\nKey features include:\n\n- **Branding**: The Ford logo is centered on the black grille.\n- **License Plate**: A New York license plate reads “8241 NY”, indicating it’s a New York vehicle.\n- **Lighting**: The truck has orange roof-mounted lights and is equipped with a front bumper that includes a tow hitch.\n- **Wheels**: It’s fitted with large, rugged tires suitable for off-road or heavy-duty use.\n- **Background**: In the background, you can see other vehicles — including a white van and SUVs — and city infrastructure such as traffic lights and buildings, suggesting this photo was taken during daytime on a busy street.\n\nThe overall impression is that this is a law enforcement vehicle, possibly a police or sheriff’s unit, captured in a candid urban setting. The lighting and composition suggest it may have been taken by a photographer or videographer documenting the scene."
+   },
+   {
+    "q": "What is written on the number plate?",
+    "a": "824115"
+   }
+  ],
+  "test1Note": "Asked directly, it read the plate exactly: “824115” (the plate shows a big 8241 and a small 15). The long description gets two things wrong: there is no “NY” on the plate, and the truck is a Ford Super Duty (it says so above the grille), not an F-150.",
+  "chart2": {
+   "title": "Quality · reading the plate",
+   "sub": "How many of the plate's 6 characters (8241 15) the answer gets right, in order. Higher is better.",
+   "ticks": [
+    0,
+    0.3333333333333333,
+    0.6666666666666666,
+    1
+   ]
+  },
+  "scoreNote": "x/6 is how many of the plate's 6 characters (8241 15) the answer got right, in order. ✗ marks a wrong reading. Even a made-up number can get 2/6 by luck.",
+  "learned": [
+   "<b>16 × 16 read the plate perfectly.</b> Asked “What is written on the number plate?”, the normal model said <b>“824115”</b>: the big 8241 and the small 15. With 14 × 14 patches it was perfect too.",
+   "<b>Bigger patches blur the digits.</b> 28 × 28 said “28411” and 32 × 32 said “4841”: some right digits, in the wrong order. At 56 × 56 it made up “123456”, and at 112 × 112 it said “R11”.",
+   "<b>Smaller patches did not help.</b> 8 × 8 said “8241” and dropped the small “15”, while costing 4 times as much as 16 × 16. The model only ever learned 16 × 16 patches, so tiny patches are not free extra detail.",
+   "<b>Small things need small patches.</b> The whole plate is only about 50 pixels wide, about three 16 × 16 patches. One 56 × 56 patch can hold the whole plate, so its digits get mixed into one vector. The mountain was the opposite: one big shape, so it survived big patches.",
+   "<b>The one-sentence descriptions show it too.</b> 14 × 14 wrote “82415”, 16 × 16 “8241”, 28 × 28 “82411” and 32 × 32 “4841”. At 56 × 56 and 112 × 112 it stopped mentioning the plate, and 112 × 112 even made up a sign reading “The 100%”."
+  ]
+ }
+];
+
+const fmt = n => n.toLocaleString("en-US");
+const N = r => r.grid * r.grid;
+/* ViT work in FLOPs (2 per multiply-add): patch embed + 12 blocks (qkv, proj, MLP, attention) + merger */
+const flops = r => { const n = N(r), q = 448 / r.grid;
+  return 2*n*6*q*q*768 + 12*(2*n*768*(2304+768+2*3072) + 4*n*n*768) + 2*(n/4)*(3072*3072+3072*1024); };
+const times = (a, b, more, less) => { const k = a / b; if (Math.abs(k - 1) < .05) return "same";
+  return k > 1 ? `${k < 10 ? k.toFixed(1) : Math.round(k)}× ${more}` : `${(1/k) < 10 ? (1/k).toFixed(1) : Math.round(1/k)}× ${less}`; };
+const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<i>$1</i>");
+const md = t => t.split(/\n\n+/).map(b => { const ls = b.split("\n");
+  return ls.every(l => /^- /.test(l)) ? `<ul>${ls.map(l => `<li>${inl(l.slice(2))}</li>`).join("")}</ul>` : `<p>${ls.map(inl).join("<br>")}</p>`; }).join("");
+/* a score is either a probability (one-word answer) or a share of the plate's characters */
+const sfmt = (q, s) => q.kind === "prob" ? Math.round(s * 100) + "%" : `${Math.round(s * q.len)}/${q.len}`;
+const sdelta = (q, a, b) => { if (q.kind === "prob") { const d = Math.round((a - b) * 100); return d === 0 ? "same" : (d > 0 ? "+" : "−") + Math.abs(d) + " pts"; }
+  const d = Math.round((a - b) * q.len); return d === 0 ? "same" : (d > 0 ? "+" : "−") + Math.abs(d) + " chars"; };
+const ok = (q, r) => q.kind === "prob" ? r.ans[q.key] === q.truth : r.score[q.key] === 1;
+
+let P = PHOTOS[0], sel = 16, focus = {...P.focus};
+const imgs = PHOTOS.map(ph => { const im = new Image(); im.src = ph.src; im.onload = () => { if (ph === P) drawPhoto(); }; return im; });
+const ORIG = () => P.runs.find(r => r.p === 16);
+const RUN = () => P.runs.find(r => r.p === sel);
+
+/* ---------- switch + chips ---------- */
+const sw = document.getElementById("sw");
+PHOTOS.forEach((ph, i) => { const b = document.createElement("button"); b.type = "button";
+  b.innerHTML = `<img src="${ph.src}" alt="">${ph.label}`; b.onclick = () => setPhoto(i); sw.appendChild(b); });
+const chips = document.getElementById("chips");
+P.runs.forEach(r => { const b = document.createElement("button");
+  b.className = "chip"; b.type = "button"; b.dataset.p = r.p;
+  b.innerHTML = `${r.p}×${r.p}` + (r.p === 16 ? "<small>original</small>" : "");
+  b.onclick = () => select(r.p); chips.appendChild(b); });
+
+/* ---------- photo + zoom ---------- */
+const ph = document.getElementById("ph"), pctx = ph.getContext("2d");
+const zm = document.getElementById("zm"), zctx = zm.getContext("2d");
+function drawPhoto() {
+  const im = imgs[PHOTOS.indexOf(P)]; if (!im.complete) return;
+  const r = RUN(), p = r.p, S = ph.width / 448;
+  pctx.imageSmoothingEnabled = true; pctx.drawImage(im, 0, 0, ph.width, ph.height);
+  pctx.strokeStyle = "rgba(255,255,255,.55)"; pctx.lineWidth = p <= 8 ? 1 : 1.5; pctx.beginPath();
+  for (let i = 1; i < r.grid; i++) { const v = Math.round(i * p * S) + .5;
+    pctx.moveTo(v, 0); pctx.lineTo(v, ph.height); pctx.moveTo(0, v); pctx.lineTo(ph.width, v); }
+  pctx.stroke();
+  const cx = Math.floor(focus.x / p), cy = Math.floor(focus.y / p);
+  pctx.fillStyle = "rgba(0,0,0,.45)";
+  pctx.beginPath(); pctx.rect(0, 0, ph.width, ph.height); pctx.rect(cx*p*S, cy*p*S, p*S, p*S); pctx.fill("evenodd");
+  pctx.strokeStyle = "#fff"; pctx.lineWidth = 3; pctx.strokeRect(cx*p*S + 1.5, cy*p*S + 1.5, p*S - 3, p*S - 3);
+  zctx.imageSmoothingEnabled = false; zctx.clearRect(0, 0, 112, 112);
+  zctx.drawImage(im, cx*p, cy*p, p, p, 0, 0, 112, 112);
+  document.getElementById("zoomTxt").innerHTML =
+    `Patch (row ${cy + 1}, col ${cx + 1}) of ${r.grid} × ${r.grid}<br>${p}×${p} pixels × 3 colours × 2 frames<br>= <b style="color:#fff">${fmt(6*p*p)} numbers</b> → 1 vector of 768`;
+}
+ph.addEventListener("click", e => { const b = ph.getBoundingClientRect();
+  focus = {x: (e.clientX - b.left) / b.width * 448, y: (e.clientY - b.top) / b.height * 448}; drawPhoto(); });
+
+/* ---------- facts ---------- */
+function drawFacts() {
+  const r = RUN(), o = ORIG(), isO = r === o, d = t => isO ? "" : t;
+  document.getElementById("facts").innerHTML = `
+    <tr class="g"><td>Input</td><td></td><td class="d">${isO ? "" : "vs 16×16"}</td></tr>
+    <tr><td>Grid</td><td class="v">${r.grid} × ${r.grid}</td><td class="d">${d("28 × 28")}</td></tr>
+    <tr><td>Patches the ViT reads</td><td class="v">${fmt(N(r))}</td><td class="d">${d(times(N(r), N(o), "more", "fewer"))}</td></tr>
+    <tr><td>Numbers in one patch</td><td class="v">${fmt(6*r.p*r.p)}</td><td class="d">${d(times(r.p*r.p, 256, "more", "fewer"))}</td></tr>
+    <tr><td>Tokens for the language model</td><td class="v">${fmt(N(r)/4)}</td><td class="d">${d(times(N(r), N(o), "more", "fewer"))}</td></tr>
+    <tr class="g"><td>Cost</td><td></td><td></td></tr>
+    <tr><td>ViT work (calculations)</td><td class="v">${Math.round(flops(r)/1e9)} billion</td><td class="d">${d(times(flops(r), flops(o), "more", "less"))}</td></tr>
+    <tr><td>ViT time, measured</td><td class="v">${r.ms.toFixed(1)} ms</td><td class="d">${d(times(r.ms, o.ms, "slower", "faster"))}</td></tr>
+    <tr class="g"><td>Answers</td><td></td><td></td></tr>` +
+    P.qs.map(q => `<tr class="qr"><td colspan="3" class="q">${esc(q.q)}</td></tr>
+    <tr><td class="ansc${ok(q, r) ? "" : " bad"}">${md(r.ans[q.key]).replace("<p>", `<p><i class="dot" style="background:${q.color}"></i>`)}</td>
+      <td class="v">${sfmt(q, r.score[q.key])}</td><td class="d">${d(sdelta(q, r.score[q.key], o.score[q.key]))}</td></tr>`).join("");
+  document.getElementById("say").innerHTML = `<span class="q">${esc(P.desc)}</span><br>${esc(r.d)}`;
+}
+
+/* ---------- charts (SVG; one column band per patch size = hover + click target) ---------- */
+const W = 460, H = 250, M = {l: 44, r: 92, t: 12, b: 46};
+const xw = () => (W - M.l - M.r) / P.runs.length, xc = i => M.l + xw() * (i + .5);
+const svg = (tag, a) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in a) e.setAttribute(k, a[k]); return e; };
+function axis(g, max, ticks, lab) {
+  const y = v => M.t + (H - M.t - M.b) * (1 - v / max);
+  ticks.forEach(v => { g.appendChild(svg("line", {x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "rgba(255,255,255,.08)"}));
+    const t = svg("text", {x: M.l - 8, y: y(v) + 4, "text-anchor": "end", fill: "#8a8a8a", "font-size": 11, "font-family": "JetBrains Mono"}); t.textContent = lab(v); g.appendChild(t); });
+  P.runs.forEach((r, i) => {
+    const a = svg("text", {x: xc(i), y: H - M.b + 18, "text-anchor": "middle", fill: r.p === 16 ? "#fff" : "#d4d4d4", "font-size": 11, "font-family": "JetBrains Mono"}); a.textContent = r.p; g.appendChild(a);
+    const b = svg("text", {x: xc(i), y: H - M.b + 33, "text-anchor": "middle", fill: "#8a8a8a", "font-size": 9.5, "font-family": "JetBrains Mono"}); b.textContent = fmt(N(r)/4); g.appendChild(b); });
+  [["patch px", 18], ["LLM tokens", 33]].forEach(([s, dy]) => { const t = svg("text", {x: W - M.r + 10, y: H - M.b + dy, fill: "#8a8a8a", "font-size": 10, "font-family": "JetBrains Mono"}); t.textContent = s; g.appendChild(t); });
+  return y;
+}
+function bands(g, tip, box, html) {
+  P.runs.forEach((r, i) => { const b = svg("rect", {x: M.l + xw()*i, y: M.t, width: xw(), height: H - M.t - M.b, fill: "#fff", "fill-opacity": r.p === sel ? .06 : 0, class: "cell", tabindex: 0, role: "button", "aria-label": `Patch ${r.p}: ${html(r).replace(/<[^>]+>/g, " ")}`, style: "cursor:pointer"});
+    const show = () => { tip.innerHTML = html(r); tip.style.opacity = 1;
+      const bx = box.getBoundingClientRect(), left = (M.l + xw()*(i+.5)) * bx.width / W;
+      tip.style.left = Math.min(Math.max(left - tip.offsetWidth/2, 0), bx.width - tip.offsetWidth) + "px";
+      tip.style.top = (box.offsetTop + 4) + "px"; };
+    b.addEventListener("mouseenter", show); b.addEventListener("focus", show);
+    b.addEventListener("mouseleave", () => tip.style.opacity = 0); b.addEventListener("blur", () => tip.style.opacity = 0);
+    b.addEventListener("click", () => select(r.p)); b.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(r.p); } });
+    g.appendChild(b); });
+}
+function chart1() {
+  const box = document.getElementById("c1"); box.innerHTML = "";
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Bar chart of ViT time per patch size"}); box.appendChild(s);
+  const y = axis(s, 200, [0, 50, 100, 150, 200], v => v), bw = Math.min(26, xw() - 8);
+  P.runs.forEach((r, i) => { const top = y(r.ms), base = y(0), x = xc(i) - bw/2, rr = Math.min(4, base - top);
+    s.appendChild(svg("path", {d: `M${x},${base} V${top+rr} Q${x},${top} ${x+rr},${top} H${x+bw-rr} Q${x+bw},${top} ${x+bw},${top+rr} V${base} Z`,
+      fill: r.p === sel ? "#fff" : "var(--bar)", "fill-opacity": r.p === sel ? 1 : .55}));
+    if (r.p === sel || r.p === 16) { const t = svg("text", {x: xc(i), y: top - 6, "text-anchor": "middle", fill: "#fff", "font-size": 10.5, "font-family": "JetBrains Mono"}); t.textContent = Math.round(r.ms); s.appendChild(t); } });
+  bands(s, document.getElementById("t1"), box, r => `<b>${r.p}×${r.p} patches</b><br>${fmt(N(r))} patches → ${fmt(N(r)/4)} tokens<br>ViT time <b>${r.ms.toFixed(1)} ms</b><br>work ${Math.round(flops(r)/1e9)} billion calcs`);
+}
+function chart2() {
+  const c = P.chart2, box = document.getElementById("c2"); box.innerHTML = "";
+  document.getElementById("c2title").textContent = c.title; document.getElementById("c2sub").textContent = c.sub;
+  document.getElementById("c2legend").innerHTML = P.qs.length > 1 ? P.qs.map(q => `<span><i style="background:${q.color}"></i>${q.label}</span>`).join("") : "";
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": c.title}); box.appendChild(s);
+  const q0 = P.qs[0], y = axis(s, 1, c.ticks, v => q0.kind === "prob" ? Math.round(v*100) + "%" : `${Math.round(v*q0.len)}/${q0.len}`);
+  P.qs.forEach(q => {
+    s.appendChild(svg("polyline", {points: P.runs.map((r, i) => `${xc(i)},${y(r.score[q.key])}`).join(" "), fill: "none", stroke: q.color, "stroke-width": 2, "stroke-linejoin": "round"}));
+    P.runs.forEach((r, i) => s.appendChild(svg("circle", {cx: xc(i), cy: y(r.score[q.key]), r: r.p === sel ? 5.5 : 4, fill: q.color, stroke: "#0a0a0a", "stroke-width": 2})));
+    if (P.qs.length > 1) { const last = P.runs[P.runs.length - 1], t = svg("text", {x: xc(P.runs.length - 1) + 12, y: y(last.score[q.key]) + 4, fill: "#d4d4d4", "font-size": 11, "font-family": "Instrument Sans"}); t.textContent = q.end; s.appendChild(t); } });
+  bands(s, document.getElementById("t2"), box, r => `<b>${r.p}×${r.p} patches</b> (${fmt(N(r)/4)} tokens)` +
+    P.qs.map(q => `<br><i style="background:${q.color}"></i>${esc(r.ans[q.key].split("\n")[0].replace(/\*\*/g, "")).slice(0, 34)} <b>${sfmt(q, r.score[q.key])}</b>`).join(""));
+}
+
+/* ---------- full table ---------- */
+function drawTable() {
+  document.getElementById("all").innerHTML = `<tr><th>run</th><th>grid</th><th>patches</th><th>LLM tokens</th><th>numbers / patch</th><th>ViT calcs</th><th>ViT ms</th>${P.qs.map(q => `<th>${q.short}</th>`).join("")}</tr>` +
+    P.runs.map(r => `<tr class="${r.p === 16 ? "orig" : ""} ${r.p === sel ? "sel" : ""}"><td>patch ${r.p}×${r.p}${r.p === 16 ? " (original)" : ""}</td>
+      <td>${r.grid}×${r.grid}</td><td>${fmt(N(r))}</td><td>${fmt(N(r)/4)}</td><td>${fmt(6*r.p*r.p)}</td><td>${Math.round(flops(r)/1e9)} B</td><td>${r.ms.toFixed(1)}</td>${P.qs.map(q => `<td>${sfmt(q, r.score[q.key])}</td>`).join("")}</tr>`).join("");
+}
+
+/* ---------- exact prompts and answers ---------- */
+function drawQA() {
+  document.getElementById("qa1").innerHTML = P.test1.map(x =>
+    `<div class="qa"><div class="q">${esc(x.q)}</div><div class="a">${md(x.a)}</div></div>`).join("") + `<p class="aside">${P.test1Note}</p>`;
+  const qs = [...P.qs.map(q => q.q), P.desc];
+  document.getElementById("qa2title").textContent = `2 · The same ${qs.length === 3 ? "three" : "two"} questions at every patch size`;
+  document.getElementById("qa2qs").innerHTML = qs.map(q => `<li><span class="q">${esc(q)}</span></li>`).join("");
+  document.getElementById("qa2note").textContent = P.scoreNote;
+  document.getElementById("qa2").innerHTML =
+    `<tr><th>patch</th>${qs.map((q, i) => `<th>${i + 1} · ${i < P.qs.length ? P.qs[i].short : "one sentence"}</th>`).join("")}</tr>` +
+    P.runs.map(r => `<tr class="${r.p === 16 ? "orig" : ""}"><td>${r.p}×${r.p}${r.p === 16 ? " (original)" : ""}</td>` +
+      P.qs.map(q => `<td class="wrap">${inl(r.ans[q.key]).replace(/\n+/g, " ")} <span class="pc">${sfmt(q, r.score[q.key])}${ok(q, r) ? "" : " ✗"}</span></td>`).join("") +
+      `<td class="desc">${esc(r.d)}</td></tr>`).join("");
+}
+
+function drawPhotoInfo() {
+  document.getElementById("credit").innerHTML = P.credit;
+  document.getElementById("learn").innerHTML = P.learned.map(x => `<li>${x}</li>`).join("");
+  document.querySelectorAll("[data-photo-name]").forEach(e => e.textContent = "· " + P.label);
+  sw.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", PHOTOS[i] === P));
+  drawQA();
+}
+function setPhoto(i) { P = PHOTOS[i]; focus = {...P.focus}; drawPhotoInfo(); select(sel); }
+function select(p) {
+  sel = p;
+  chips.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", +b.dataset.p === p));
+  drawPhoto(); drawFacts(); chart1(); chart2(); drawTable();
+}
+drawPhotoInfo(); select(16);
+</script>
+</body>
+</html>
